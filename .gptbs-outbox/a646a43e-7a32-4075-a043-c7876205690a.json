@@ -1,0 +1,18 @@
+{
+  "aliases": [
+    "flood river battle royale"
+  ],
+  "id": "a646a43e-7a32-4075-a043-c7876205690a",
+  "kind": "project_pointer",
+  "next_test": "Next Flood session: open the files named here before the first edit",
+  "open_question": null,
+  "problem": "Flood rules and checks live in its own repository; copying them into GPTBS would drift.",
+  "schema_version": 1,
+  "scope": "Flood",
+  "tags": [
+    "pointer",
+    "project:flood"
+  ],
+  "takeaway": "Before building, read README.md, CLAUDE.md (Brain protocol), docs/milestones.md and docs/adr/, and run npm test, npm run smoke, npm run play and npm run online (the same steps as .github/workflows/ci.yml). Default branch is ccr-8ebb946e-i3t5fj, not main. GPTBS keeps only this pointer.",
+  "title": "Flood: where its binding constraints live"
+}

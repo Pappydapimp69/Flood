@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-28T10:32:41Z",
+  "entry_id": "a646a43e-7a32-4075-a043-c7876205690a",
+  "id": "08028787-6916-4d5a-83d3-55b4d59447af",
+  "kind": "observation",
+  "method": "linked on first session",
+  "observation": "Pointer names README.md, CLAUDE.md, docs/milestones.md, docs/adr/ and the four npm test scripts from ci.yml; ci.yml runs on push to every branch",
+  "project": "Flood",
+  "provenance_id": "08028787-6916-4d5a-83d3-55b4d59447af",
+  "schema_version": 1,
+  "source_locator": "Pappydapimp69/Flood ccr-c6f738fe-v1y2c4 @ d575e66",
+  "supersedes": []
+}
