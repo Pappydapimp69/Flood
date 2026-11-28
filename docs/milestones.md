@@ -294,3 +294,42 @@ biggest at 60 s won 0/10 (no snowball).
   lake swallow, lava hiss, bubbles while drawing a rival's water, a wave and chime at the sea.
 - Music crossfades with an equal-power curve between the menu and race pieces.
 - Verified only by levels (headless analyser on the output: peaks 0.07-0.3, no clipping), not by ear.
+
+---
+
+# Orphan rebuild (`flood-orphan`, plan in `docs/plan.md`)
+
+## P0 — Port (done)
+- Flood d575e66 brought over unchanged as the starting point; 55 unit tests, smoke, play, online pass.
+
+## P1 — Stream-power erosion, measured (done, off by default)
+- `generateIsland(seed, { erode })`: FastScape-style pass, four-way routing, blurred, faded over the
+  summits. 8 islands × 12 bots: concavity θ 0.05 → 0.30, median finish 398 → 623 s, low-ground
+  speed 155 → 107 m/s, +1.7 s to build. Off by default; T184 stays the owner's call (ADR 0004).
+
+## P2–P3 — River, camera, lakes (carried)
+- Ported rules and their tests cover the video's landing, flow, chase camera and lake growth.
+
+## P4 — Rival water, no lava (done)
+- The trailer's red stretch reads (from its HUD) as a rival's water being drained, so lava is off
+  (`TUNE.lavaFlows: 0`; 2 restores it) and rivals' ribbons and surges run in their own colour.
+
+## P5 — Drop and lobby density (done)
+- Falling rivers are columns of their own water from the sky; rival names pinned to the ground
+  under each drop by a leader line.
+- `tools/density-bench.mjs` (4 islands per size): the start band is 1.3–1.9 km² whatever the lobby,
+  so 12 → 80 rivers is 8 → 50 per km². None are out within 10 s of landing at any size; at 80 a
+  median 1 (max 3) within 60 s. The rings seat only 15–18 rivers 600 m apart, so beyond that spawns
+  crowd. T159's lean (12–16) stays the default.
+
+## P6–P7 — Map, HUD, finish (done)
+- M pulls the camera up off the river to a top-down island, sea end up, routes in their colours.
+- Rank: white, gold at #1, pink flash on a lost place, yellow on a won one; litres yellow while
+  climbing fast. Reaching the sea sends a white ring out from the mouth.
+- `npm run trailer` checks all four (each failed with its feature broken on purpose); in CI.
+
+## P8–P10 — Budget, online, sound (checked)
+- Draw calls 83 → 88 falling, 53 → 52 racing; triangles +0.2% (1.4 M, unchanged from the port).
+- Online: `FLOOD_ERODE=1 npm run online` races two browsers on an eroded island without desync; the
+  test fails if a client ignores the server's erosion flag.
+- Sound unchanged (the lava hiss no longer fires). Not checked by ear.

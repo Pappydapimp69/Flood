@@ -21,11 +21,17 @@ Steer with ← → (or A D); ↑ ↓ (W S) hurry or slow your fall. On a phone, 
   one drains the shallower. Below 40% of your starting water, you're out.
 - Every trail stays live water and keeps eroding as long as its river pours; a drained river's bed goes grey.
 
+## This branch
+`flood-orphan` rebuilds Flood from the concept video; the plan, with what the video shows and what
+was settled, is `docs/plan.md`, and its log is at the end of `docs/milestones.md`. `?erode` builds
+the island with a stream-power erosion pass (off by default; `docs/adr/0004-erosion-opt-in.md`).
+Tools: `node tools/erosion-bench.mjs`, `node tools/density-bench.mjs`, `node tools/shot.mjs`.
+
 ## Run it
 ```
-npm start            # solo only: static files on http://127.0.0.1:8080/  (?seed=42, ?bots=20)
+npm start            # solo only: static files on http://127.0.0.1:8080/  (?seed=42, ?bots=20, ?erode)
 npm install          # once, for the multiplayer server
-npm run server       # game + online rooms on http://localhost:8080/ (PORT, FLOOD_LOBBY_MS)
+npm run server       # game + online rooms on http://localhost:8080/ (PORT, FLOOD_LOBBY_MS, FLOOD_ERODE=1)
 ```
 No build step. three.js is vendored (`docs/adr/0001-vendor-three.md`). Multiplayer is
 server-stamped input lockstep (`docs/adr/0002-server-stamped-lockstep.md`).
@@ -35,7 +41,8 @@ server-stamped input lockstep (`docs/adr/0002-server-stamped-lockstep.md`).
 npm test             # unit tests (node:test)
 npm run smoke        # headless browser check (needs Playwright + Chromium)
 npm run play         # headless play test: flow, keyboard, touch, race
-npm run online       # two headless browsers in one online race
+npm run online       # two headless browsers in one online race (FLOOD_ERODE=1: on an eroded island)
+npm run trailer      # the concept video's beats: water-column drops, map pull-up, rank flash, sea ring
 ```
 
 ## Layout

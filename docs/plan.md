@@ -106,3 +106,10 @@ never wall-clock (Flood M1, GPTBS `d58468bb`).
 
 Before each step: `recall` with the step's words and files; after it, record what was learned
 (GPTBS `finish`).
+
+## 6. Status (all steps run; see the log at the end of `docs/milestones.md`)
+
+Owner went with the recommendations: port, erosion behind a switch and measured, rival water over
+lava. Every step P0–P10 is done or checked. Still open for the owner: **T184** (turn erosion on? it
+makes races ~55% longer and the lowland ~31% slower, ADR 0004) and **lobby size** (80 survives the
+first minute under today's rules, but the start rings seat only 15–18 at the 600 m spacing).
