@@ -18,7 +18,8 @@
     #stats { display: grid; gap: 2px; justify-items: end; }
     #rank { font-size: 46px; font-weight: 900; letter-spacing: -0.02em; line-height: 1; }
     #rank small { font-size: 20px; font-weight: 800; color: #fff; }
-    #rank.top { color: #ffd23f; } #rank.mid { color: #ffe680; } #rank.low { color: #ff9cc8; }
+    #rank.top { color: #ffd23f; } #rank.won { color: #ffd23f; } #rank.lost { color: #ff9cc8; }
+    #litres.gain { color: #ffd23f; }
     #rank em { display: block; font: 700 12px system-ui, sans-serif; font-style: normal; color: #fffc; letter-spacing: 0.04em; }
     #dist { font-size: 22px; font-weight: 900; }
     #dist small { font-size: 11px; font-weight: 800; letter-spacing: 0.06em; }
@@ -84,7 +85,11 @@
     #tags div.lake { background: #1d6f8ad9; font-weight: 600; }
     #tags div.lake.dry { background: #7a6a45d9; }
     #tags div.lake.mine { background: #2a8f6fd9; }
-    #tags div.drop { background: none; font-size: 11px; text-shadow: 0 1px 3px #000c; border-bottom: 1px solid #fff9; border-radius: 0; }
+    #tags div.drop { background: none; font-size: 11px; text-shadow: 0 1px 3px #000c; border-radius: 0; overflow: visible; }
+    /* Leader line from the name down-left to a dot on the ground point under the drop. */
+    #tags div.drop::before { content: ""; position: absolute; left: -10px; bottom: -12px; width: 16px; height: 1px; background: #fffc;
+      transform-origin: 0 0; transform: rotate(-50deg); }
+    #tags div.drop::after { content: ""; position: absolute; left: -12px; bottom: -14px; width: 4px; height: 4px; border-radius: 50%; background: #fff; }
     body.intro #hud, body.intro #help, body.intro #downhill, body.intro #hint { opacity: 0; transition: opacity 0.4s; }
     #litres::before { content: "💧 "; }
     #pop { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font: 800 28px system-ui, sans-serif;

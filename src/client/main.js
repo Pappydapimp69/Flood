@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { generateIsland, stats, fingerprint, findLakes } from '../shared/terrain.js';
+import { generateIsland, stats, fingerprint, findLakes, SEA_LEVEL } from '../shared/terrain.js';
 import { createWorld, rollIsland, addRiver, step, surfaceAt, cellIndex, riverFingerprint, standings, isRacing, dropZone, landingCell, keepInZone, dischargeOf, headOf, widthOf, spawnBand, heatFront, slopeT, lakeLevel, lakeVolAt, skyClouds, DT, TICK_HZ, TUNE } from '../shared/river.js';
 import { createBot, botSteer, flowFrom } from '../shared/bot.js';
 import { decodeFrame, FP_EVERY, FINISH_WINDOW } from '../shared/protocol.js';
@@ -81,7 +81,9 @@ const BOT_NAMES = ['riverboi', 'mizu_chan', 'LaCascade', 'torrent99', 'xX_Delta_
   'tide.pod', 'Niagara_fan', 'oxbow', 'rapids_', 'el_arroyo', 'flumen', 'creekz', 'deltaforce', 'h2whoa', 'meander'];
 const headGeo = new THREE.SphereGeometry(1, 20, 12);
 const UP = new THREE.Vector3(0, 1, 0), tailDir = new THREE.Vector3();
-const streakGeo = new THREE.CylinderGeometry(0.15, 1, 1, 8, 1, true).translate(0, 0.5, 0);
+// Falling, each river is a column of its own water poured from the sky (the trailer's
+// "every stream is a player"): an even tube that runs up out of sight.
+const streakGeo = new THREE.CylinderGeometry(0.8, 1, 1, 12, 1, true).translate(0, 0.5, 0);
 // Where your drop will touch down if you keep this heading: a ring on the start contour.
 const marker = new THREE.Mesh(
   new THREE.RingGeometry(0.7, 1, 40).rotateX(-Math.PI / 2),
@@ -126,10 +128,10 @@ function makeEntry(r, i) {
   const mine = r === river;
   const color = mine ? PLAYER_COLOR : BOT_COLORS[i % BOT_COLORS.length];
   const ribbon = new Ribbon(color, mine);
-  // Falling, a river is a comet: a bright head in its colour and a glowing tail.
+  // Falling, a river is a column of water in its colour, a bright drop at its foot.
   const head = new THREE.Mesh(headGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.45) }));
   const streak = new THREE.Mesh(streakGeo, new THREE.MeshBasicMaterial({
-    color, transparent: true, opacity: mine ? 0.95 : 0.85, depthWrite: false,
+    color: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.25), transparent: true, opacity: mine ? 0.9 : 0.8, depthWrite: false,
   }));
   // Its course on the map: a line in its colour.
   const line = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color, depthTest: false, side: THREE.DoubleSide }));
@@ -328,6 +330,7 @@ function beginRace(seed, raceIds, me, rolled) {
   river = world.rivers.find((r) => r.id === me) ?? null;
   focus = river ?? world.rivers[0];
   entries = world.rivers.map(makeEntry);
+  Object.assign(hudState, { place: 0, rankFlash: null, litres: {}, gaining: false });
   acc = 0;
   endShown = false;
   endTable = null;
@@ -355,6 +358,7 @@ function beginRace(seed, raceIds, me, rolled) {
   hud.feed.textContent = '';
   audio.track('race');
   finishShown = false;
+  seaRing.visible = false;
   finishEl.classList.remove('on');
   // Opening shot: from low on the island, the rivers raining onto the summit.
   introUntil = river?.dropping && !params.has('nointro') ? performance.now() + 4500 : 0;
@@ -442,6 +446,29 @@ function threatOf(r) {
   return r.depth > river.depth ? 1 : -1;
 }
 
+// The finish: a ring of surf spreading from the mouth over SEA_RING ms (as in the trailer).
+const SEA_RING = 3500;
+const seaRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 96).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+seaRing.renderOrder = 5;
+seaRing.visible = false;
+scene.add(seaRing);
+function updateSeaRing(now) {
+  if (!seaRing.visible) return;
+  const k = (now - seaRing.userData.at) / SEA_RING;
+  if (k >= 1) { seaRing.visible = false; return; }
+  const r = 60 + 2600 * (1 - (1 - k) * (1 - k)); // fast out, slowing
+  seaRing.scale.set(r, 1, r);
+  seaRing.material.opacity = 0.95 * (1 - k * k);
+}
+
+// The map's pull-up from the river (see handleActions).
+const MAP_PULL = 1400;
+let mapPull = null;
+
+// HUD memory between frames: the last place (for the gain/loss flash) and recent litres.
+const hudState = { place: 0, rankFlash: null, litres: {}, gaining: false };
+
 // Name tags over the nearest rivals, so you know who is who and who is bigger.
 const tagBox = document.getElementById('tags');
 const tagPool = [];
@@ -467,7 +494,9 @@ function placeTags() {
     const t = river ? threatOf(o.e.r) : 0;
     el.className = o.e.r.dropping ? 'drop' : t > 0 ? 'threat' : t < 0 ? 'prey' : '';
     el.textContent = o.e.r.dropping ? nameOf(o.e.r) : `${nameOf(o.e.r)} ${t > 0 ? '▲' : t < 0 ? '▼' : river ? '=' : ''}`;
-    el.style.transform = `translate(${((tmpV.x + 1) / 2) * innerWidth}px, ${((1 - tmpV.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
+    const sx = ((tmpV.x + 1) / 2) * innerWidth, sy = ((1 - tmpV.y) / 2) * innerHeight;
+    // A drop's tag sits up and right of its ground point, joined to it by the leader line.
+    el.style.transform = o.e.r.dropping ? `translate(${sx}px, ${sy}px) translate(10px, calc(-100% - 12px))` : `translate(${sx}px, ${sy}px) translate(-50%, -100%)`;
   });
 }
 
@@ -540,7 +569,9 @@ function handleActions() {
     if (a === 'map') {
       mapView = !mapView;
       controls.enabled = mapView;
-      if (mapView) { controls.target.set(0, 0, 0); camera.position.set(W * 0.4, W * 0.7, W * 0.6); }
+      // As in the trailer, the camera pulls straight up off the river into a top-down
+      // view of the whole island (eased over MAP_PULL ms), then the map can be orbited.
+      if (mapView) mapPull = { at: performance.now(), from: camera.position.clone(), look: camTarget.clone() };
     } else if ((a === 'restart' || a === 'tap') && mode === 'solo' && river && !isRacing(river)) {
       newRun();
       return true;
@@ -811,6 +842,10 @@ function watchCaptions(now, place) {
     finishEl.classList.add('on');
     audio.finish(place === 1);
     setTimeout(() => finishEl.classList.remove('on'), 3200);
+    // A white ring of surf spreads out into the sea from the river mouth.
+    seaRing.position.set(river.x, SEA_LEVEL * VERT + 3, river.z);
+    seaRing.userData.at = performance.now();
+    seaRing.visible = true;
   }
 }
 
@@ -1004,7 +1039,8 @@ renderer.setAnimationLoop(() => {
       e.streak.quaternion.setFromUnitVectors(UP, tailDir);
       e.streak.position.set(hx, hy, hz);
       const wide = intro0 ? 110 : r === river ? 34 : 26;
-      e.streak.scale.set(wide, 1900, wide);
+      // Rivals' columns run up past the top of any view; yours stops short of the chase camera.
+      e.streak.scale.set(wide, r === river && !intro0 ? 900 : 9000, wide);
     }
     if (r.dropping) e.head.scale.set((intro0 ? 120 : 40) * big, (intro0 ? 120 : 40) * big, (intro0 ? 120 : 40) * big);
     else {
@@ -1024,7 +1060,10 @@ renderer.setAnimationLoop(() => {
       e.surge.scale.set(95 * s, 46 * s, 120 * s);
       e.surge.rotation.set(0, Math.atan2(e.mx / ml, e.mz / ml), 0);
     }
-    updateSpray(e.spray, hx, hy, hz, e.mx, e.mz, 1 + (r.size - 1) * 2, Math.min(1, r.speed / 200), frameDt, flowing && !r.finished);    e.screen = isRacing(r) ? [hx, hy + 30 * r.size, hz] : null;
+    updateSpray(e.spray, hx, hy, hz, e.mx, e.mz, 1 + (r.size - 1) * 2, Math.min(1, r.speed / 200), frameDt, flowing && !r.finished);
+    // Flowing, a rival's tag floats over its head; falling, it is pinned to the ground
+    // under the drop with a leader line, as in the trailer.
+    e.screen = !isRacing(r) ? null : r.dropping ? [hx, surfaceAt(world, hx, hz, r.idx) * VERT, hz] : [hx, hy + 30 * r.size, hz];
     e.ribbon.update(world, r, hx, hz, now / 1000);
     // A stuck river's water pools round its head, rising until it spills.
     if (r.filling && !r.dropping) {
@@ -1062,7 +1101,21 @@ renderer.setAnimationLoop(() => {
   const intro = now < introUntil && !mapView && !!river?.dropping;
   document.body.classList.toggle('intro', intro);
   updateMapLines(now);
-  if (mapView) {
+  updateSeaRing(now);
+  if (mapView && mapPull) {
+    const k = Math.min(1, (now - mapPull.at) / MAP_PULL), e = k * k * (3 - 2 * k);
+    // End: high over the island's centre, looking (almost) straight down, the sea end at
+    // the top of the screen; a 1-degree tilt keeps the orbit controls' up axis valid.
+    const H = (W * (camera.aspect < 1 ? 0.62 : 0.48)) / Math.tan((camera.fov * Math.PI) / 360);
+    const cx = mapPull.look.x * (1 - e), cz = mapPull.look.z * (1 - e);
+    const h = mapPull.from.y + (H - mapPull.from.y) * e;
+    const tilt = h * 0.02, ax = terrain.axis.x, az = terrain.axis.y;
+    const fx = mapPull.from.x + (cx - ax * tilt - mapPull.from.x) * Math.min(1, e * 1.6);
+    const fz = mapPull.from.z + (cz - az * tilt - mapPull.from.z) * Math.min(1, e * 1.6);
+    camera.position.set(fx, h, fz);
+    camera.lookAt(cx, 0, cz);
+    if (k >= 1) { controls.target.set(cx, 0, cz); mapPull = null; }
+  } else if (mapView) {
     controls.update();
   } else if (intro) {
     // High above the falling comets, behind the summits, looking down on them
@@ -1137,7 +1190,12 @@ renderer.setAnimationLoop(() => {
   // Trailer HUD: big rank (#4/12), km to sea, litres.
   const rankHtml = river ? `#${place}<small>/${world.rivers.length}</small><em>${alive} flowing</em>` : `<small>SPECTATING</small><em>${alive} flowing</em>`;
   if (hud.rank.innerHTML !== rankHtml) hud.rank.innerHTML = rankHtml;
-  hud.rank.className = !river ? '' : place === 1 ? 'top' : place <= 4 ? 'mid' : 'low';
+  // As in the trailer: white, gold at #1, and a flash when the place changes: pink for a
+  // place lost, yellow for a place won. (The number itself says how far up you are.)
+  if (river && hudState.place && place !== hudState.place && !river.dropping) hudState.rankFlash = { cls: place > hudState.place ? 'lost' : 'won', until: now + 1500 };
+  hudState.place = place;
+  const flash = hudState.rankFlash && now < hudState.rankFlash.until ? hudState.rankFlash.cls : '';
+  hud.rank.className = !river ? '' : place === 1 ? 'top' : flash;
   const toSea = world.reach[cellIndex(terrain, focus.x, focus.z)];
   const distHtml = focus !== river ? `<small>WATCHING</small> ${escapeHtml(nameOf(focus))}`
     : river.dropping ? `FALLING<small> · ${Math.ceil(river.dropping / TICK_HZ)} S</small>`
@@ -1146,6 +1204,10 @@ renderer.setAnimationLoop(() => {
   const secs = (river?.finished ? river.finishTick : world.tick) / TICK_HZ;
   hud.time.textContent = fmtTime(secs);
   hud.litres.textContent = fmtL(me.volume);
+  // Litres turn yellow while they climb fast (a lake or a rival's water pouring in).
+  const lt = hudState.litres;
+  if (!lt.at || now - lt.at > 500) { hudState.gaining = lt.at && me === lt.me && me.volume - lt.v > lt.v * 0.04 * ((now - lt.at) / 500); Object.assign(lt, { at: now, v: me.volume, me }); }
+  hud.litres.classList.toggle('gain', !!hudState.gaining);
   // The water network feeding you: lakes through your outlets, rivers you cut into.
   const feeds = me.via.size;
   let tribs = 0;
