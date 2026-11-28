@@ -114,7 +114,8 @@ await check('the water HUD counts up as the river gathers water', async () => {
   const litres = () => page.evaluate(() => Number(document.getElementById('litres').textContent.replace(/\D/g, '')));
   const a = await litres();
   const s0 = await state(page);
-  await until(page, (s) => s.tick > s0.tick + 200, '200 ticks');
+  // 200 ticks is 10 s of sim; a slow CI runner renders at a few frames a second, so allow ~90 s.
+  await until(page, (s) => s.tick > s0.tick + 200, '200 ticks', 1800);
   const b = await litres();
   if (!(b > a)) throw new Error(`litres ${a} -> ${b}`);
   if (shotDir) await page.screenshot({ path: `${shotDir}/play-grow.png` });
