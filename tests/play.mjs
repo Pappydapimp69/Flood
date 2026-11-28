@@ -19,8 +19,9 @@ const state = (page) => page.evaluate(() => {
     travelled: r.travelled, points: r.path.length, dropping: r.dropping, carved: __flood.world.carve.some((c) => c > 0) };
 });
 
-// Poll the game's own clock, never wall time.
-async function until(page, fn, what, tries = 600) {
+// Poll the game's own clock, never wall time. The cap (~90 s) is sized for slow CI runners,
+// where headless rendering drops to a few frames a second and the sim falls behind real time.
+async function until(page, fn, what, tries = 1800) {
   for (let i = 0; i < tries; i++) {
     const s = await state(page);
     if (s.error) throw new Error(s.error);
@@ -114,8 +115,7 @@ await check('the water HUD counts up as the river gathers water', async () => {
   const litres = () => page.evaluate(() => Number(document.getElementById('litres').textContent.replace(/\D/g, '')));
   const a = await litres();
   const s0 = await state(page);
-  // 200 ticks is 10 s of sim; a slow CI runner renders at a few frames a second, so allow ~90 s.
-  await until(page, (s) => s.tick > s0.tick + 200, '200 ticks', 1800);
+  await until(page, (s) => s.tick > s0.tick + 200, '200 ticks');
   const b = await litres();
   if (!(b > a)) throw new Error(`litres ${a} -> ${b}`);
   if (shotDir) await page.screenshot({ path: `${shotDir}/play-grow.png` });
