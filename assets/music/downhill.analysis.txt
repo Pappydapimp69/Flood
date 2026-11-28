@@ -1,0 +1,43 @@
+Flood - Downhill
+C dorian · 4/4 · ♩=100 · mood heroic · strings · complexity 3 · 49 bars · seed 47
+draft 1 of 6 kept · critic score 18.87
+parts: Violin I, Violin II, Viola, Cello, Timpani
+form: Intro | A | B | A | C | A | Coda
+
+[Intro] bars 1-2 · C dorian · mp · texture pulse
+    i | IV
+
+[A] bars 3-10 · C dorian · mf · texture pulse
+    i | vi°6 i | bIII ii | IV    → open (modal) (bar 6)
+    melody: motif, diminish, invert, cadence:half
+    i | IV vi° | IV | i    → modal (bar 10)
+    melody: motif, augment, vary, cadence:authentic
+
+[B] bars 11-22 · C dorian · mf · texture arpeggio · free counterpoint
+    IV | i6 | vi°6 bIII | vi°6 i | ii | IV    → open (modal) (bar 16)
+    melody: motif, augment, repeat, invert, sequence, cadence:half
+    i | v65 i | bIII IV7 | i6 bIII | vi°6 | IV    → open (modal) (bar 22)
+    melody: motif, fragment, sequence, sequence, vary, cadence:half
+
+[A] bars 23-30 · C dorian · f · texture pad · imitation +2 beat(s)
+    i | vi°6 i | bIII ii | IV    → open (modal) (bar 26)
+    melody: motif, diminish, invert, cadence:half
+    i | IV vi° | IV | i    → modal (bar 30)
+    melody: motif, augment, vary, cadence:authentic
+
+[C] bars 31-38 · C dorian · ff · texture arpeggio · climax · imitation +1 beat(s)
+    IV | i6 | ii7 | IV    → open (modal) (bar 34)
+    melody: motif, invert, retrograde, cadence:half
+    i7 | IV7 | v vi° | IV    → open (modal) (bar 38)
+    melody: motif, retrograde, sequence, cadence:half
+
+[A] bars 39-46 · C dorian · f · texture arpeggio · imitation +2 beat(s)
+    i | vi°6 i | bIII ii | IV    → open (modal) (bar 42)
+    melody: motif, diminish, invert, cadence:half
+    i | IV vi° | IV | i    → modal (bar 46)
+    melody: motif, augment, vary, cadence:authentic
+
+[Coda] bars 47-49 · C dorian · mf · texture pad
+    i | IV | i
+
+critic: parallels 0, unresolved leaps 0, range 16, climax count 1, climax at 74%, strong beat support 98%, stepwise 51%, repeated runs 4, counter clashes 0, ends on tonic True, mode colour note 10%
