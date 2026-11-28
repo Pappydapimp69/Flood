@@ -55,10 +55,12 @@ scene.add(sun);
 
 // The island changes per race online, so its meshes are rebuilt on demand.
 let terrain, terrainMesh, seabed, sea, lakesMesh, W;
+// Stream-power eroded islands (plan P1, GPTBS T184): ?erode in solo; online the server says.
+let erodeIslands = params.has('erode');
 function useIsland(seed, made) {
-  if (terrain?.seed === seed) return;
+  if (terrain?.seed === seed && terrain.eroded === erodeIslands) return;
   for (const m of [terrainMesh, seabed, sea, lakesMesh]) if (m) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
-  terrain = made ?? generateIsland(seed);
+  terrain = made ?? generateIsland(seed, { erode: erodeIslands });
   W = terrain.worldSize;
   terrainMesh = buildTerrainMesh(terrain);
   seabed = buildSeabed(terrain);
@@ -69,8 +71,8 @@ function useIsland(seed, made) {
   Object.assign(dbg, { seed, fingerprint: fingerprint(terrain), stats: stats(terrain) });
 }
 
-// Every river has its own colour: its comet in the drop and its line on the map
-// (the water itself is the same turquoise for all, as in the trailer).
+// Every river has its own colour: its drop, its line on the map and, for rivals, its
+// water (as in the trailer: pink, yellow and red rivers; yours stays turquoise).
 const PLAYER_COLOR = '#3fd8ff';
 const BOT_COLORS = ['#ff5fa2', '#ffd23f', '#7cff6b', '#ff6b3d', '#b36bff', '#ff3f5f', '#3fffbf', '#ffa53f', '#6b8cff', '#e8ff3f', '#ff8fd8', '#9fff3f',
   '#ff4fd8', '#3f9fff', '#ffcf8f', '#8fffe0'];
@@ -136,7 +138,7 @@ function makeEntry(r, i) {
   line.visible = false;
   scene.add(line);
   // On the ground the head is a foaming surge throwing spray, as in the trailer.
-  const surge = makeSurge(mine), spray = makeSpray();
+  const surge = makeSurge(mine, color), spray = makeSpray();
   scene.add(ribbon.mesh, head, streak, surge, spray);
   return { r, ribbon, head, streak, surge, spray, line, color, prev: { x: r.x, z: r.z }, mx: r.dx, mz: r.dz };
 }
@@ -370,7 +372,7 @@ function newRun() {
   const all = [PLAYER, ...Array.from({ length: BOTS }, (_, i) => `bot${String(i + 1).padStart(2, '0')}`)].sort();
   names = Object.fromEntries(all.filter((id) => id !== PLAYER).map((id, i) => [id, BOT_NAMES[i % BOT_NAMES.length]]));
   // Reroll until the summit ring seats everyone.
-  const { seed, world: rolled } = rollIsland(want, all.length);
+  const { seed, world: rolled } = rollIsland(want, all.length, 40, { erode: erodeIslands });
   beginRace(seed, all, PLAYER, rolled);
   bots = world.rivers.filter((r) => r !== river).map((r) => createBot(world, r));
 }
@@ -393,6 +395,7 @@ function goOnline(name) {
         status('');
         ids = m.ids;
         names = m.names;
+        erodeIslands = !!m.erode;
         beginRace(m.seed, ids, m.you);
         bots = [];
         frames = m.log.slice();
@@ -1213,6 +1216,6 @@ else {
 Object.defineProperties(dbg, {
   world: { get: () => world },
   river: { get: () => river },
-  focus: { get: () => focus },
+  focus: { get: () => focus, set: (r) => { focus = r; } }, // tests and screenshots can watch any river
   camYaw: { get: () => camYaw },
 });

@@ -41,6 +41,7 @@ const fragment = /* glsl */ `
   uniform float uTick;
   uniform float uLive;
   uniform float uMine;
+  uniform float uTint;
   varying float vPulse;
   varying float vAlong;
   varying float vSide;
@@ -53,6 +54,9 @@ const fragment = /* glsl */ `
     float across = abs(vSide);
     // Turquoise, deepest down the middle, paler toward the banks.
     vec3 col = mix(uDeep, uShallow, smoothstep(0.0, 0.9, across));
+    // Rivals' water runs in their own colour (the trailer's pink, yellow and red
+    // rivers); yours stays turquoise. Foam stays white on both.
+    col = mix(col, mix(uColor * 0.5, uColor * 0.95, smoothstep(0.0, 0.9, across)), uTint);
     // Foam streaks running downstream, broken and wobbling.
     vec2 q = vec2(vAlong * 0.012 - uTime * 2.4, vSide * 2.2);
     float n = fbm2(q) ;
@@ -102,6 +106,7 @@ export class Ribbon {
       uTick: { value: 0 },
       uLive: { value: TUNE.liveTicks },
       uMine: { value: mine ? 1 : 0 },
+      uTint: { value: mine ? 0 : 0.85 },
       uPulse: { value: Array.from({ length: 16 }, () => new THREE.Vector2(-1e9, 0)) },
     }]);
     this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({

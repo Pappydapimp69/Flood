@@ -94,7 +94,7 @@ export class Room {
     this.ids = [...humans.map((s) => s.id), ...botIds].sort();
     this.names = Object.fromEntries(humans.map((s) => [s.id, s.name || s.id]));
     // Reroll the island until its summit ring seats every river.
-    ({ seed: this.seed, world: this.world } = rollIsland(this.fixedSeed ?? 1 + (randomBytes(4).readUInt32LE(0) % 1_000_000), this.ids.length));
+    ({ seed: this.seed, world: this.world } = rollIsland(this.fixedSeed ?? 1 + (randomBytes(4).readUInt32LE(0) % 1_000_000), this.ids.length, 40, { erode: !!this.cfg.erode }));
     for (const id of this.ids) addRiver(this.world, id, undefined, { drop: true });
     this.bots = this.world.rivers.filter((r) => botIds.includes(r.id)).map((r) => createBot(this.world, r));
     this.byId = new Map(humans.map((s) => [s.id, s]));
@@ -107,7 +107,7 @@ export class Room {
   }
 
   sendStart(seat) {
-    seat.conn.send({ t: 'start', seed: this.seed, ids: this.ids, names: this.names, you: seat.id, log: this.log });
+    seat.conn.send({ t: 'start', seed: this.seed, erode: !!this.cfg.erode, ids: this.ids, names: this.names, you: seat.id, log: this.log });
   }
 
   tickRace() {

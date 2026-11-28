@@ -218,8 +218,101 @@ function fillDepressions(h, n) {
   return filled;
 }
 
+// Stream-power erosion (dh/dt = -K A^m S^n, m 0.5, n 1), solved implicitly per node
+// in downstream-first order (Braun & Willett 2013, "FastScape"), over the filled surface
+// so lake water routes out through each lake's outlet (as Cordonnier et al. 2016 route
+// lake overflow). No uplift: it carves the designed island rather than growing one, so
+// big trunks cut down toward the sea while headwaters (small A) barely change, giving
+// the concave valley profiles noise alone lacks. Only lowers land; lake beds, the sea
+// and cells under minKeep metres stay as they are. sqrt and division only, so the
+// result is the same on every machine.
+export const ERODE = { iters: 30, kdt: 0.12, minKeep: 4, blur: 2 };
+// The game's river is hundreds of metres wide on a 100 m grid, so one-cell gorges trap
+// it. Spread the lowering over neighbouring cells (box blur of the change, `blur`
+// passes) so valleys come out several cells wide; the profile along them stays concave.
+function erodeStreamPower(h, n, cell, P = ERODE) {
+  const before = Float32Array.from(h);
+  erodeChannels(h, n, cell, P);
+  const N = n * n;
+  let d = new Float32Array(N), tmp = new Float32Array(N);
+  for (let i = 0; i < N; i++) d[i] = h[i] - before[i];
+  for (let p = 0; p < P.blur; p++) {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      let sum = 0, cnt = 0;
+      for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= n) continue;
+        for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= n) continue; sum += d[yy * n + xx]; cnt++; } }
+      tmp[y * n + x] = sum / cnt;
+    }
+    [d, tmp] = [tmp, d];
+  }
+  // The summit cones keep their designed height (every start stands as high as the
+  // others), so the change fades out over the top of the island.
+  let top = 0;
+  for (let i = 0; i < N; i++) if (before[i] > top) top = before[i];
+  for (let i = 0; i < N; i++) {
+    if (before[i] <= P.minKeep) { h[i] = before[i]; continue; } // sea and shore stay put
+    const keep = smooth(0.6 * top, 0.9 * top, before[i]);
+    h[i] = Math.fround(Math.max(P.minKeep, before[i] + d[i] * (1 - keep)));
+  }
+}
+function erodeChannels(h, n, cell, P) {
+  const N = n * n, area = new Float64Array(N), recv = new Int32Array(N), dist = new Float32Array(N);
+  const order = new Int32Array(N), donors = new Int32Array(N), first = new Int32Array(N + 1);
+  const cellArea = cell * cell;
+  for (let it = 0; it < P.iters; it++) {
+    const f = fillDepressions(h, n);
+    // Receivers: steepest descent on the filled surface (the sea and map edge are roots).
+    for (let i = 0; i < N; i++) {
+      recv[i] = i;
+      if (f[i] <= SEA_LEVEL) continue;
+      const cx = i % n, cy = (i - cx) / n;
+      let best = -1, bestDrop = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const y = cy + dy;
+        if (y < 0 || y >= n) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx;
+          // Four-way only: a carved channel that stepped diagonally would read as a
+          // ridge across itself where the game samples between cells (bilinear).
+          if ((dx === 0) === (dy === 0) || x < 0 || x >= n) continue;
+          const k = y * n + x;
+          const drop = f[i] - f[k];
+          if (drop > bestDrop) { bestDrop = drop; best = k; }
+        }
+      }
+      if (best >= 0) { recv[i] = best; dist[i] = cell; }
+    }
+    // Donor lists (counting sort by receiver), then a downstream-first order by BFS from roots.
+    first.fill(0);
+    for (let i = 0; i < N; i++) if (recv[i] !== i) first[recv[i] + 1]++;
+    for (let i = 0; i < N; i++) first[i + 1] += first[i];
+    const fill = first.slice(0, N);
+    for (let i = 0; i < N; i++) if (recv[i] !== i) donors[fill[recv[i]]++] = i;
+    let tail = 0;
+    for (let i = 0; i < N; i++) if (recv[i] === i) order[tail++] = i;
+    for (let head = 0; head < tail; head++) {
+      const c = order[head];
+      for (let d = first[c]; d < first[c + 1]; d++) order[tail++] = donors[d];
+    }
+    // Drainage area, upstream first.
+    for (let i = 0; i < N; i++) area[i] = cellArea;
+    for (let j = tail - 1; j >= 0; j--) { const i = order[j]; if (recv[i] !== i) area[recv[i]] += area[i]; }
+    // Implicit update, downstream first: z_i = (z_i + F z_r) / (1 + F), F = K dt sqrt(A) / dist.
+    const z = f; // solve on the filled surface; write back only where it lowers real land
+    for (let j = 0; j < tail; j++) {
+      const i = order[j], r = recv[i];
+      if (r === i) continue;
+      const F = (P.kdt * Math.sqrt(area[i])) / dist[i];
+      const zn = (z[i] + F * z[r]) / (1 + F);
+      const isLake = f[i] - h[i] > LAKE_MIN_DEPTH;
+      if (zn < z[i]) z[i] = zn;
+      if (!isLake && h[i] > P.minKeep && z[i] < h[i]) h[i] = Math.fround(Math.max(P.minKeep, z[i]));
+    }
+  }
+}
+
 export function generateIsland(seed = 1, opts = {}) {
-  const { size: n, worldSize, maxHeight, seaDepth } = { ...DEFAULTS, ...opts };
+  const { size: n, worldSize, maxHeight, seaDepth, erode } = { ...DEFAULTS, ...opts };
   const height = new Float32Array(n * n);
   const shape = shapeOf(seed);
   for (let y = 0; y < n; y++) {
@@ -229,9 +322,12 @@ export function generateIsland(seed = 1, opts = {}) {
       height[y * n + x] = rawHeight(u, v, seed, maxHeight, seaDepth, shape);
     }
   }
+  // Summits are found before erosion so the starts sit on the designed peaks.
+  const summits = summitCells(height, n, shape);
+  if (erode) erodeStreamPower(height, n, worldSize / (n - 1));
   const filled = fillDepressions(height, n);
-  return { seed, size: n, worldSize, cell: worldSize / (n - 1), maxHeight, height, filled,
-    summits: summitCells(height, n, shape), axis: { x: shape.ax, y: shape.ay }, long: shape.long };
+  return { seed, size: n, worldSize, cell: worldSize / (n - 1), maxHeight, height, filled, eroded: !!erode,
+    summits, axis: { x: shape.ax, y: shape.ay }, long: shape.long };
 }
 
 // Steepest-descent neighbour on the filled surface, or -1 at the sea.

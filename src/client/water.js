@@ -221,6 +221,8 @@ const surgeVertex = /* glsl */ `
 `;
 const surgeFragment = /* glsl */ `
   uniform vec3 uMid, uShallow, uFoam;
+  uniform vec3 uColor;
+  uniform float uTint;
   uniform float uTime, uGlow;
   varying vec3 vN;
   varying float vFoam;
@@ -230,7 +232,7 @@ const surgeFragment = /* glsl */ `
   void main() {
     float n = fbm2(vWorld.xz * 0.05 + uTime * 0.8);
     float light = 0.65 + 0.35 * max(dot(vN, normalize(vec3(-0.4, 0.8, 0.3))), 0.0);
-    vec3 col = mix(uMid, uShallow, n * 0.8) * light;
+    vec3 col = mix(mix(uMid, uShallow, n * 0.8), mix(uColor * 0.5, uColor, n * 0.8), uTint) * light;
     // White crests and broken foam over a turquoise body.
     float crest = smoothstep(0.5, 0.8, vFoam + (n - 0.5) * 0.6);
     col = mix(col, uFoam, crest * 0.9);
@@ -241,9 +243,9 @@ const surgeFragment = /* glsl */ `
 `;
 
 const surgeGeo = new THREE.SphereGeometry(1, 28, 18);
-export function makeSurge(mine) {
+export function makeSurge(mine, color = '#3fd8ff') {
   const mat = new THREE.ShaderMaterial({
-    uniforms: waterUniforms({ uGlow: { value: mine ? 1 : 0 } }),
+    uniforms: waterUniforms({ uGlow: { value: mine ? 1 : 0 }, uColor: { value: new THREE.Color(color) }, uTint: { value: mine ? 0 : 0.85 } }),
     vertexShader: surgeVertex, fragmentShader: surgeFragment, fog: true,
   });
   const mesh = new THREE.Mesh(surgeGeo, mat);

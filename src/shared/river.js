@@ -100,7 +100,7 @@ export const TUNE = {
   fairReach: 0.025, // and within ±2.5% of the same route length to the sea // +- share of the peak
   // Lava: a few flows down from the high ground. Water crossing lava boils off
   // and slows, and the lava it touches cools into a rock ridge.
-  lavaFlows: 2,
+  lavaFlows: 0, // off (plan P4): the trailer's red stretch is a rival's water, not lava; 2 brings it back
   lavaLength: 70,
   steam: 0.006,
   steamFloor: 1.15,
@@ -385,10 +385,10 @@ export function seats(world) {
 
 // The island for a race: from `seed`, the next seed and the next until the
 // summit ring seats every river. Returns the seed used and its fresh world.
-export function rollIsland(seed, rivers, tries = 40) {
+export function rollIsland(seed, rivers, tries = 40, terrainOpts = {}) {
   let world;
   for (let i = 0; i < tries; i++, seed = (seed % 1_000_000) + 1) {
-    world = createWorld(generateIsland(seed), { forest: false });
+    world = createWorld(generateIsland(seed, terrainOpts), { forest: false });
     if (seats(world) >= rivers) break;
   }
   return { seed: world.terrain.seed, world: addForest(world) };

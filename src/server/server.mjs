@@ -70,7 +70,10 @@ export function startServer({ port = 8080, host = '0.0.0.0', room = new Room() }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const room = new Room({
     seed: process.env.FLOOD_SEED ? Number(process.env.FLOOD_SEED) : undefined,
-    opts: process.env.FLOOD_LOBBY_MS ? { lobbyMs: Number(process.env.FLOOD_LOBBY_MS) } : {},
+    opts: {
+      ...(process.env.FLOOD_LOBBY_MS ? { lobbyMs: Number(process.env.FLOOD_LOBBY_MS) } : {}),
+      ...(process.env.FLOOD_ERODE === '1' ? { erode: true } : {}),
+    },
   });
   const s = await startServer({ port: Number(process.env.PORT) || 8080, host: process.env.HOST || '0.0.0.0', room });
   console.log(`flood server on http://localhost:${s.port}/ (WebSocket /ws)`);
