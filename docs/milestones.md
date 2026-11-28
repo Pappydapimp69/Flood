@@ -525,3 +525,13 @@ The gate, what was fixed and what stays open are in `docs/alpha.md`.
   rival names repeated past 20. All fixed and re-checked on the phone; no page errors in either run.
 - `TUNE.surgeShare` was defined twice; it is `surgeCost` and `pulseSurgeShare` now, both 0.015 as played.
 - Summit Rush is labelled experimental in the menu.
+
+## Four river mechanics (2026-11-28, owner: make the ski slope more engaging; forks don't fit this map)
+Wet beds, silt, river capture and lake cascades, built one at a time, each pressure-tested (ZaneGPT), checked
+against a primary source and measured in 20-bot races; `docs/river-mechanics.md` has the rules, sources and numbers.
+- Three first builds were wrong and changed by measurement: capture held for good (no recapture in 59, knockouts
+  2 -> 5 a race), capture needing a cut 400 m behind the head (never fired: cuts land 81 m behind), cascades
+  from Surge too (15-46 lakes broke a race) and dominoes releasing half a lake (one gouge emptied 25 lakes).
+- Combined: longest quiet stretch per river 15 -> 13 s (p90 29 -> 22 s), first-third events +56%, Gouge used 2 ->
+  15 times in 6 races, about 15 captures and 4 lake breaks a race; comebacks and finishers about as before.
+

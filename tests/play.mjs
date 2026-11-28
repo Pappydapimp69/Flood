@@ -379,7 +379,9 @@ await check('gamepad: A picks a menu button, stick and D-pad steer, A races agai
   // Held longer than a slow headless frame, so the per-frame poll sees it.
   const tap = async (i) => { await button(i, true); await page.waitForTimeout(1200); await button(i, false); await page.waitForTimeout(1200); };
   // A leaves the splash (music starts) and focuses "Play solo"; down moves to "Tutorial", up back; then A.
-  await tap(0);
+  // (On a slow load the studio card can be over before the first press: that press then left the splash, and a
+  // second A would pick a menu button and start a race. Only press again if the splash is still up.)
+  if (await page.evaluate(() => !document.getElementById('splash').hidden)) await tap(0);
   if (await page.evaluate(() => !document.getElementById('splash').hidden)) throw new Error('A did not leave the splash');
   // (Two buttons: a press a slow frame counts twice wraps straight back, so
   // only require that D-pad moves focus between them, then settle on Play solo.)

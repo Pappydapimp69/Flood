@@ -4,7 +4,7 @@
 // randomness comes from its own id-keyed stream.
 
 import { stream } from './rng.js';
-import { surfaceAt, cellIndex, isRacing, isLive, widthOf, liftOf, skyClouds, gougeUsable, gougeTarget, surgeReady, calm, slopeT, descentLane, laneHalf, courseDir, isSummit, spawnBand, toLine, DT, TUNE } from './river.js';
+import { surfaceAt, cellIndex, isRacing, isLive, wetBed, widthOf, liftOf, skyClouds, gougeUsable, gougeReady, gougeTarget, surgeReady, calm, slopeT, descentLane, laneHalf, courseDir, isSummit, spawnBand, toLine, DT, TUNE } from './river.js';
 import { downhill } from './terrain.js';
 
 // Each bot has a personality: what it weighs, besides running downhill.
@@ -21,7 +21,7 @@ const OFFSETS = [-Math.tan(Math.PI / 6), -0.35, -0.17, 0, 0.17, 0.35, Math.tan(M
 // 2026-11-06 race pass (12 bots, seeds 4 5 8 11, median finish): 206 s as it was; skills whenever ready
 // + heading along the mapped route (aim 1) + deciding every 2 ticks + half the fear of deeper rivals: 182 s.
 // Steering alone (route traces, pursuit, think, hands-off) moved it under 4%, inside the noise.
-export const TUNE_BOT = { margin: 0.2, sight: 2500, step: 120, steps: 10, route: false, look: 3000, think: 2, surgeEager: false, handsOff: true, pursue: 0, aim: 0, aimLook: 1000, danger: 2, skills: true,
+export const TUNE_BOT = { margin: 0.2, sight: 2500, step: 120, steps: 10, route: false, look: 3000, think: 2, surgeEager: false, handsOff: true, pursue: 0, aim: 0, aimLook: 1000, danger: 2, wet: 0.6, skills: true,
   // Line of sight for finding a way: this far ahead (within 30 degrees either side),
   // a quarter less through trees and half as far past a ridge. No map, no view of the finish.
   view: 1200, viewTrees: 0.75, viewRidge: 0.5, eye: 8, course: 0.6,
@@ -169,6 +169,12 @@ export function botSteer(world, bot) {
   if (!exposed && world.tick % 10 === idPhase(r.id) && over > 0 && over <= TUNE.surgeHop && r.inLake < 0 && surgeReady(world, r)) {
     return { s: bot.steer ?? 0, f: 0, u: 1 };
   }
+  // A bold bot about to leave a lake that hasn't broken gouges out through its bank to send it down the slope
+  // (lake cascades): its shore within a few hundred metres ahead.
+  if (!exposed && bot.aggression > 0.7 && r.inLake >= 0 && !world.breached?.has(r.inLake) && world.tick % 10 === idPhase(r.id) && gougeReady(world, r)) {
+    const t = world.terrain, ahead = cellIndex(t, r.x + r.dx * 300, r.z + r.dz * 300);
+    if (world.lakeOf[ahead] !== r.inLake) return { s: bot.steer ?? 0, f: 0, k: 1 };
+  }
   if (!exposed && world.tick % 10 === idPhase(r.id) && r.gougeT < 0 && gougeUsable(world, r)) {
     return { s: bot.steer ?? 0, f: 0, k: 1 };
   }
@@ -282,6 +288,9 @@ export function botSteer(world, bot) {
         // Contact is a depth contest: avoid live water dug deeper than we cut,
         // and cross shallow channels on purpose to siphon them.
         if (isRacing(owner)) score += (world.carve[k] > r.depth * 0.95 ? -P.fear * TUNE_BOT.danger * w : world.carve[k] < r.depth * 0.8 ? P.hunt * bot.aggression * 0.8 * w : 0) / path.length * 3;
+        // A fresh bed is fast (wet beds): worth following unless its owner is deeper and would drain us.
+        const wet = wetBed(world, k, r.idx);
+        if (wet > 0 && world.carve[k] <= r.depth * 0.95) score += TUNE_BOT.wet * wet * w / path.length * 3;
       }
     }
     for (const o of rivals) {

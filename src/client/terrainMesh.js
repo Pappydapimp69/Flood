@@ -299,7 +299,8 @@ function setNormal(mesh, i) {
 const ROCK = new THREE.Color('#3b3633');
 
 // rock: metres of cooled lava on top of the ground (raised and dark).
-export function applyCarve(mesh, carve, dirty, rock) {
+const SILT = new THREE.Color('#c8b07a'); // a river's silt bar: pale sand, not cooled lava
+export function applyCarve(mesh, carve, dirty, rock, silt) {
   if (!dirty.length) return;
   const { t, base, baseColors } = mesh.userData, n = t.size;
   const geo = mesh.geometry, pos = geo.attributes.position, col = geo.attributes.color;
@@ -307,7 +308,7 @@ export function applyCarve(mesh, carve, dirty, rock) {
   let lo = Infinity, hi = -Infinity;
   for (const k of dirty) {
     pos.setY(k, (base[k] + (rock?.[k] ?? 0) - carve[k]) * VERT);
-    if (rock?.[k] > 0) { ROCK.toArray(baseColors, k * 3); } // cooled lava (worn ground keeps its colour)
+    if (rock?.[k] > 0) { (silt?.[k] >= rock[k] - 0.01 ? SILT : ROCK).toArray(baseColors, k * 3); } // a silt bar, or cooled lava (worn ground keeps its colour)
     const w = Math.min(1, Math.max(0, carve[k] - 1.5) / 4);
     tmp.fromArray(baseColors, k * 3).lerp(BED, w).toArray(col.array, k * 3);
     for (const o of [0, -1, 1, -n, n]) touched.add(k + o);

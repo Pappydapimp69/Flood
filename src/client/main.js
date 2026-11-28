@@ -291,6 +291,7 @@ const hud = {
 // The skill button: a tap works like Space / E / pad B.
 hud.skill.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); input.pressSkill(); });
 hud.surge.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); input.pressSurge(); });
+let siltSaid = false, wetSaid = false; // said once a page: silt and wet beds explained in the feed
 let gougeShakeAt = 0; // ms: when your own gouge landed (the camera jolts)
 
 // Rivers per race (owner, 2026-11-14): chosen on the start screen, from the ski map's 12 up to 80; ?bots overrides.
@@ -541,6 +542,24 @@ function followStorm() {
 
 // Lake overflow: one water strip per spill channel, shown while it runs.
 const spillRibbons = new Map();
+// Lake cascades: each wave from a broken lake drawn as a white surge of foam racing down its spill path.
+const waveMeshes = [];
+function updateWaves() {
+  const ws = world?.waves ?? [];
+  while (waveMeshes.length < ws.length) {
+    const m = makeSurge(false); // the river heads' own foaming water (a flat white disc read as snow on the ground)
+    scene.add(m); waveMeshes.push(m);
+  }
+  waveMeshes.forEach((m, i) => {
+    const w = ws[i];
+    m.visible = !!w && w.x !== undefined && !mapView;
+    if (!m.visible) return;
+    const r = TUNE.waveReach * 0.35 * Math.min(1, 0.4 + w.water / 2e6);
+    m.scale.set(r, 14 * VERT, r);
+    m.position.set(w.x, surfaceAt(world, w.x, w.z) * VERT, w.z);
+  });
+}
+
 function updateSpills(time) {
   const t = world.terrain, n = t.size;
   for (const [lake, sp] of world.spills) {
@@ -1559,7 +1578,7 @@ function advance(inputs) {
   for (const e of entries) { e.prev = { x: e.r.x, z: e.r.z }; e.prevAlt = e.r.alt; }
   step(world, inputs);
   const dirty = world.dirty.splice(0);
-  applyCarve(terrainMesh, world.carve, dirty, world.rock);
+  applyCarve(terrainMesh, world.carve, dirty, world.rock, world.silt);
   if (dirty.length) detailStale = true;
   clearTrees(trees, world.felled.splice(0));
   clearTrees(rocks, dirty, world.carve);
@@ -1674,6 +1693,27 @@ function advance(inputs) {
         feed(`The dam burst${who ? `: ${nameOf(who)}, who set it off, rides the flood` : ''}; its water is running down the valley, into every lake and channel below`);
         audio.splash(1);
       }
+    } else if (e.type === 'capture') {
+      // River capture: a deep cut takes all of a rival's source for a minute (owner, 2026-11-28).
+      const from = world.rivers[e.from], to = world.rivers[e.to];
+      if (to === river) { showPop(`CAPTURED ${nameOf(from)}'s source — all its water runs to you`); flashEdge('#ffcf3a'); buzz(0.6, 300); audio.lake(); }
+      if (from === river) { showPop(`${nameOf(to)} CAPTURED YOUR SOURCE — cut back across their channel to take it back`); flashEdge('#ff5a4a'); buzz(0.9, 400); }
+      feed(`${nameOf(to)} captured ${nameOf(from)}'s source`);
+    } else if (e.type === 'recapture') {
+      const who = world.rivers[e.river], from = world.rivers[e.from];
+      if (who === river) { showPop('Source recaptured — your water is yours again'); flashEdge('#7cff6b'); }
+      if (from === river) showPop(`${nameOf(who)} took its source back`);
+      feed(`${nameOf(who)} took its source back from ${nameOf(from)}`);
+    } else if (e.type === 'breach') {
+      // Lake cascades: a gouged lake breaks and sends a wave down its spill path; an overfilled one breaks in turn.
+      const who = e.river >= 0 ? world.rivers[e.river] : null, near = river && Math.hypot(e.x - river.x, e.z - river.z) < 4000;
+      if (who === river) { showPop('YOU BROKE THE LAKE — its water runs down the slope as a wave'); buzz(0.9, 500); audio.splash(1.2); }
+      else if (near && isRacing(river)) { showPop(e.chain ? 'ANOTHER LAKE GIVES WAY — the wave keeps coming' : 'A LAKE HAS BROKEN near you — a wave is coming'); audio.splash(0.8); }
+      feed(who ? `${nameOf(who)} gouged out of a lake: it breaks and floods down the slope` : 'The wave overfilled a lake below: it breaks too');
+    } else if (e.type === 'wave-ride') {
+      if (river && e.river === river.idx) { showPop(`RIDING THE WAVE +${fmtL(e.amount)}`); buzz(1, 500); flashEdge('#45d2ff'); }
+    } else if (e.type === 'silt') {
+      if (river && e.river === river.idx && !siltSaid) { siltSaid = true; feed('Slowing, your river drops the silt it carries as a bar behind you: a rise for anyone following your channel'); }
     } else if (e.type === 'flood-gouge') {
       if (river && e.river === river.idx) { showPop('THE FLOOD LIFTS YOU — free GOUGE'); buzz(0.9, 400); }
       else feed(`The flood wave lifts ${nameOf(world.rivers[e.river])} over the ground ahead`);
@@ -2276,11 +2316,12 @@ renderer.setAnimationLoop(() => {
   placeCloudTags();
   pulseLava(lava, now / 1000);
   updateSpills(now / 1000);
+  updateWaves();
   updateWeather(now / 1000);
   updateSkyClouds();
   updateLane();
   followStorm();
-  tickWater([sea, lakesMesh, ...entries.map((e) => e.surge)], now / 1000);
+  tickWater([sea, lakesMesh, ...entries.map((e) => e.surge), ...waveMeshes], now / 1000);
   showMarker(now, fx, fy, fz);
   showDownhill(now);
   showFlow(now);
@@ -2493,12 +2534,13 @@ renderer.setAnimationLoop(() => {
   for (const j of world.junctions.values()) if (j.to === me) tribs++;
   const fedBy = [feeds && `${feeds} lake${feeds === 1 ? '' : 's'}`, tribs && `${tribs} river${tribs === 1 ? '' : 's'}`].filter(Boolean).join(' + ');
   const basin = me.inLake;
+  if (!wetSaid && !me.dropping && me.wet > 0.3) { wetSaid = true; showPop('WET BED — a rival\'s fresh channel runs fast, but riding it leaks your water to them'); }
   hud.depth.textContent = me.dropping ? (lowPower ? '◀ ▶ turn · ▼ dive for speed · ▲ dash' : padSeen ? 'left stick steers and tilts the view · right stick ↑ dives for speed · RB dash' : '← → steer · ↑ dive for speed · ↓ dash') + (me.dashT > 0 ? ' · DASHING' : world.tick >= (me.dashAt ?? 0) ? ' · dash ready' : ` · dash in ${Math.ceil((me.dashAt - world.tick) / TICK_HZ)} s`)
     : basin >= 0
     ? `pouring into the lake · ${Math.floor(100 * world.lakeVol[basin] / world.lakeCap[basin])}% full` + (world.lakeVol[basin] > world.lakeCap[basin] ? ' · overflowing' : '')
     : finishLeft() !== null && isRacing(me) ? `${nameOf(world.rivers.find((r) => r.finished && r.finishTick === firstFinish()))} reached the sea · ${finishLeft()} s left to get there`
     : me.inLake >= 0 && heatGap(me) < 0 ? 'the heat front is drying this lake'
-    : `pouring ${fmtL(dischargeOf(me) * TICK_HZ + me.inflow * TICK_HZ)}/s · head ${headOf(me).toFixed(1)} m · cutting ${me.depth.toFixed(1)} m` + (fedBy ? ` · fed by ${fedBy}` : '');
+    : `pouring ${fmtL(dischargeOf(me) * TICK_HZ + me.inflow * TICK_HZ)}/s · head ${headOf(me).toFixed(1)} m · cutting ${me.depth.toFixed(1)} m` + (fedBy ? ` · fed by ${fedBy}` : '') + (me.wet > 0.05 ? ` · wet bed +${Math.round(TUNE.wetBoost * me.wet * 100)}%` : '');
   updateSkill();
   // In a rival's live channel: say once that it's slower, not a slipstream
   // (Brain: following the leader finished 8 of 24 against 20 of 24).
