@@ -161,6 +161,8 @@ const BOT_COLORS = ['#ff5fa2', '#ffd23f', '#7cff6b', '#ff6b3d', '#b36bff', '#ff3
 // Rival names in solo, in the trailer's spirit.
 const BOT_NAMES = ['riverboi', 'mizu_chan', 'LaCascade', 'torrent99', 'xX_Delta_Xx', 'drip.exe', 'ruisseau_', 'rio_loco', 'Wasserfall', 'brookling',
   'tide.pod', 'Niagara_fan', 'oxbow', 'rapids_', 'el_arroyo', 'flumen', 'creekz', 'deltaforce', 'h2whoa', 'meander'];
+// Past the first twenty, names repeat with a number (at 30 rivers two drops were both xX_Delta_Xx).
+const botName = (i) => `${BOT_NAMES[i % BOT_NAMES.length]}${i >= BOT_NAMES.length ? Math.floor(i / BOT_NAMES.length) + 1 : ''}`;
 const headGeo = new THREE.SphereGeometry(1, 20, 12);
 const UP = new THREE.Vector3(0, 1, 0), tailDir = new THREE.Vector3();
 const streakGeo = new THREE.CylinderGeometry(0.15, 1, 1, 8, 1, true).translate(0, 0.5, 0);
@@ -298,7 +300,7 @@ let riversWanted = 20;
 try { riversWanted = Number(localStorage.getItem('flood.rivers')) || 20; } catch { /* no storage */ }
 if (!RIVER_STEPS.includes(riversWanted)) riversWanted = 20;
 // The course (owner, 2026-11-14): the ski slope, or Summit Rush (docs/summit-rush.md); ?course=summit overrides.
-const COURSES = [['ski', 'Ski slope'], ['summit', 'Summit Rush']];
+const COURSES = [['ski', 'Ski slope'], ['summit', 'Summit Rush (experimental)']];
 let courseWanted = 'ski';
 try { courseWanted = localStorage.getItem('flood.course') || 'ski'; } catch { /* no storage */ }
 if (params.has('course')) courseWanted = params.get('course');
@@ -640,7 +642,7 @@ function newRun() {
   // A fresh island every race, unless ?seed pins one.
   const want = Number(params.get('seed')) || TRAINING[trainingCourse]?.seed || 1 + Math.floor(Math.random() * 1_000_000);
   const all = [PLAYER, ...Array.from({ length: botCount() }, (_, i) => `bot${String(i + 1).padStart(2, '0')}`)].sort();
-  names = Object.fromEntries(all.filter((id) => id !== PLAYER).map((id, i) => [id, BOT_NAMES[i % BOT_NAMES.length]]));
+  names = Object.fromEntries(all.filter((id) => id !== PLAYER).map((id, i) => [id, botName(i)]));
   // Reroll until the summit ring seats everyone (the ski map seats 15-18 at spawnGap: past 12, the drops spread the rest).
   const course = trainingCourse ?? (courseWanted === 'ski' ? undefined : courseWanted);
   // Every solo ski race has the Landslide (owner, 2026-11-16); multiplayer does not yet.
@@ -816,7 +818,7 @@ function placeTags() {
 const cloudTagPool = [];
 function placeCloudTags() {
   const me = river;
-  const near = mapView || !me ? [] : skyClouds(world)
+  const near = mapView || !me || !isRacing(me) ? [] : skyClouds(world) // none once your race is over
     .filter((c) => (me.dropping ? !c.low && c.water > 0 && c.alt < me.alt + TUNE.cloudDepth : c.low && c.taken < 0))
     .map((c) => ({ c, d: Math.hypot(c.x - me.x, c.z - me.z) }))
     .filter((o) => o.d < 5000)
@@ -854,14 +856,16 @@ function placeCloudTags() {
 // centred on its point, so near an edge half of it used to fall off.
 // Tags placed this frame step up past any they would cover, so they never stack into a blur.
 let tagFrame = -1;
-const HUD_BOXES = ['stats', 'skill', 'surge', 'mute', 'feed'];
+// (The dive meter and the touch and pad buttons too: on a phone a cloud pinned to the bottom edge hid under the meter.)
+// (and the altimeter's height label: a cloud tag sat on it.)
+const HUD_BOXES = ['#stats', '#skill', '#surge', '#mute', '#feed', '#divemeter', '#padfly', '#t-left', '#t-right', '#t-float', '#t-dive', '#alti em'];
 const tagRects = [];
 function placeTag(el, x, y) {
   if (tagFrame !== dbg.frames) {
     tagFrame = dbg.frames; tagRects.length = 0;
     // The HUD's own boxes count as taken: on a phone, lake and cloud tags covered the stats and the skill buttons.
-    for (const id of HUD_BOXES) {
-      const b = document.getElementById(id);
+    for (const sel of HUD_BOXES) {
+      const b = document.querySelector(sel);
       if (!b || b.hidden || !b.offsetParent) continue;
       const r = b.getBoundingClientRect();
       if (r.width && r.height) tagRects.push({ x: r.left + r.width / 2, y: r.bottom, w: r.width, h: r.height });
@@ -907,7 +911,7 @@ function placeCrossTags(on) {
 const lakeTagPool = [];
 function placeLakeTags() {
   const t = world.terrain, n = t.size, me = river;
-  const near = mapView || !me || me.dropping ? [] : world.lakes
+  const near = mapView || !me || me.dropping || !isRacing(me) ? [] : world.lakes
     .map((l) => ({ l, x: (l.gx / (n - 1) - 0.5) * t.worldSize, z: (l.gy / (n - 1) - 0.5) * t.worldSize }))
     .map((o) => ({ ...o, d: Math.hypot(o.x - me.x, o.z - me.z) }))
     // Ahead within about 50 degrees of your heading and 3.5 km, the nearest three: five labels across the whole
@@ -975,7 +979,7 @@ const STATIONS = [
 function newTutorial() {
   mode = 'solo';
   const all = [PLAYER, 'bot01', 'bot02', 'bot03'].sort();
-  names = Object.fromEntries(all.filter((id) => id !== PLAYER).map((id, i) => [id, BOT_NAMES[i % BOT_NAMES.length]]));
+  names = Object.fromEntries(all.filter((id) => id !== PLAYER).map((id, i) => [id, botName(i)]));
   const t = terrain?.seed === COURSE.seed ? terrain : generateIsland(COURSE.seed, { course: 'tutorial', ...TUT_SIZE });
   const tw = createWorld(t, { lava: false }); // no lava on the training course
   tw.dropScale = 0.5; // and a 40 s descent: the drop lessons take about 20 s (Brain flood#E126: no dead air)
@@ -1768,7 +1772,7 @@ function updateSkill() {
   hud.surge.dataset.state = sState;
   hud.surge.style.setProperty('--cool', river.surgeOn && sLeft && !sBusy ? Math.min(1, sLeft / (river.coolLen ?? TUNE.surgeCool)).toFixed(3) : 0);
   const sNote = !river.surgeOn ? `unlocks at ${fmtL(TUNE.surgeUnlock)}` : sBusy ? 'surging!' : sState === 'cool' ? `ready in ${Math.ceil(sLeft / TICK_HZ)} s`
-    : sState === 'dry' ? 'need more water' : `speed burst · −${Math.round(Math.max(TUNE.gougeMinCost, river.volume * TUNE.surgeShare) / 1000)}k L`;
+    : sState === 'dry' ? 'need more water' : `speed burst · −${Math.round(Math.max(TUNE.gougeMinCost, river.volume * TUNE.surgeCost) / 1000)}k L`;
   if (hud.surgeNote.textContent !== sNote) hud.surgeNote.textContent = sNote;
   // A rise the boost would carry you over: say so, the moment it stops you.
   if (state === 'go' && river.speed < TUNE.climbSpeed && gougeTarget(world, river) && performance.now() - gougeHintAt > 8000) {
@@ -2295,6 +2299,9 @@ renderer.setAnimationLoop(() => {
   const cut = camMode !== lastCamMode;
   lastCamMode = camMode;
   tickSlideFx(now);
+  // The altimeter is only drawn by the falling camera below; every other view hides it (it stayed on, frozen at the
+  // landing height, through the whole race and the results).
+  if (camMode.slice(0, 4) !== 'drop' || freeCam || lesson) altEl.hidden = true;
   if (freeCam) updateFreeCam(frameDt, now);
   else if (lesson && !mapView) {
     // A lesson holds the view where it was. Shown its spot, the camera flies there (high and to the south of
@@ -2575,6 +2582,7 @@ const riversBtn = document.getElementById('rivers');
 const showRivers = () => { riversBtn.textContent = `Rivers: ${riversWanted}${riversWanted === 12 ? ' · easy' : ''}`; };
 showRivers();
 riversBtn.onclick = () => {
+  if (fresh()) return; // the tap that left the splash lands here on a phone: it changed the field to 30 unasked
   riversWanted = RIVER_STEPS[(RIVER_STEPS.indexOf(riversWanted) + 1) % RIVER_STEPS.length];
   try { localStorage.setItem('flood.rivers', String(riversWanted)); } catch { /* no storage */ }
   showRivers();
@@ -2583,6 +2591,7 @@ const courseBtn = document.getElementById('course');
 const showCourse = () => { courseBtn.textContent = `Course: ${COURSES.find(([k]) => k === courseWanted)[1]}`; };
 showCourse();
 courseBtn.onclick = () => {
+  if (fresh()) return;
   courseWanted = COURSES[(COURSES.findIndex(([k]) => k === courseWanted) + 1) % COURSES.length][0];
   try { localStorage.setItem('flood.course', courseWanted); } catch { /* no storage */ }
   showCourse();
@@ -2593,7 +2602,7 @@ document.getElementById('play-slide').onclick = () => {
   if (fresh()) return; goLandscape(); tutorial = false; trainingCourse = 'slide'; hud.menu.hidden = true; newRun(); };
 document.getElementById('play-tutorial').onclick = () => {
   if (fresh()) return; goLandscape(); tutorial = true; trainingCourse = null; hud.menu.hidden = true; newTutorial(); };
-document.getElementById('play-online').onclick = () => { hud.menu.hidden = true; goOnline(pickName()); };
+document.getElementById('play-online').onclick = () => { if (fresh()) return; hud.menu.hidden = true; goOnline(pickName()); };
 if (params.has('online')) { hud.menu.hidden = true; goOnline(params.get('name') ?? ''); }
 else if (params.has('seed') || params.has('solo') || params.has('bots')) { hud.menu.hidden = true; newRun(); }
 else {

@@ -509,3 +509,19 @@ Owner: "make the race map more competitive" and "the descent is still sloppy". M
 - Spot search: no lake on the dam line within 700 m of the valley's middle (2.5 km ruled out nearly every spot on
   the ski course); course centres computed once a map as plain data (a function on the world broke the planner
   worker's copy of it).
+
+## Alpha 1 (2026-11-28, Claude owns the game; GPTBS recall and records)
+The gate, what was fixed and what stays open are in `docs/alpha.md`.
+- `main` failed one unit test (the bird's dive) since c7d074a: the glide had to clear every rise with one straight
+  line through the steepest, so on some islands the drop could neither glide nor dive and then dropped up to 177 m
+  a tick near the line. Each rise is cleared on its own now; worst one-tick drop 20 m over 200 bot drops, landing
+  median 55.2 to 55.8 s, dive use and cloud water unchanged.
+- Rams can't take a drop below 60% of the start (`TUNE.ramFloor`) and the knockout floor counts from landing: at
+  30 rivers drops had landed with 86k L and were out at their first rival. Bot races (6 islands, 20 rivers): no
+  knockout within 1 s of first contact (4 before), 3.3 knockouts a race (4.3), 15 finishers (14.3).
+- A whole first race from the real menu, autopiloted on a 1280x720 desktop and an 844x390 phone, found what the
+  suites miss: the splash tap changed Rivers, the menu, pause and results ran off a phone screen, the altimeter
+  stayed frozen through the race, markers outlived the finish and covered the dive meter and the altimeter, and
+  rival names repeated past 20. All fixed and re-checked on the phone; no page errors in either run.
+- `TUNE.surgeShare` was defined twice; it is `surgeCost` and `pulseSurgeShare` now, both 0.015 as played.
+- Summit Rush is labelled experimental in the menu.

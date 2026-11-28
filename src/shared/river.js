@@ -122,7 +122,9 @@ export const TUNE = {
   surgeTicks: 40, // ticks of burst (2 s)
   surgeAdd: 2, // times base speed Surge adds on top of the speed the head already has
   surgeFloor: 110, // ...and at least this many m/s while it lasts
-  surgeShare: 0.08, // share of volume each surge spends (min gougeMinCost)
+  // Share of volume each Surge spends (min gougeMinCost). The comment once said 0.08, but a second surgeShare key (the
+  // pulse surge's) overrode it, so 1.5% is what has been played and measured; kept until the owner names the cost.
+  surgeCost: 0.015,
   surgeCool: 180, // ticks from one surge to the next (9 s; owner +1 s)
   lakeCoolPer: 0.001, lakeCoolLitres: 10_000, lakeCoolMin: 0.25, // lakes are buffs: cooldowns 0.1% shorter per 10k L of lake water taken in (never under a quarter)
   // Skills unlock as a river grows (litres; once unlocked, kept), and share one
@@ -227,6 +229,9 @@ export const TUNE = {
   bumpTransfer: 0.85, // (0.7 before rams: a takedown should pay) // share of the loser's spill the winner of a bump soaks up (the rest goes to the sky)
   ramOnly: true, // drops bump only when one is dashing; dive out of its height to dodge
   ramTake: 0.15, // share of the loser's water a ram knocks loose; bumpTransfer of it goes to the winner
+  // ...but never below this share of the starting water: at 30 rivers a drop rammed four or five times landed with as
+  // little as 86k L, under the knockout floor, and was out at the first rival it met (alpha audit, 2026-11-28).
+  ramFloor: 0.6,
   bumpSteal: true, // the side with more momentum into the hit wins it (Brain flood#E122: the winner must gain; dlist#E71: damage by momentum)
   bumpWinLoss: 0.15, // the winner still spills this share of what the loser does
   zoneSlack: 2400, // metres a falling drop may stray from the landing rings: wide enough to glide to another mountain's
@@ -271,7 +276,7 @@ export const TUNE = {
   pulseEvery: [[3_000_000, 20], [8_000_000, 40], [Infinity, 60]], // [below this volume, ticks]
   pulseSpeed: 3,
   surge: 2.5, // a pulse reaching the head adds up to this many times base speed...
-  surgeShare: 0.015, // ...the full surge once it brings this share of the river's volume...
+  pulseSurgeShare: 0.015, // ...the full surge once it brings this share of the river's volume...
   surgeCap: 1.6, // ...up to this many times its usual top speed
   surgeLift: 3, // metres a head running at base speed can carry up a rise (grows with speed squared)...
   surgeLiftMax: 40, // ...up to this
@@ -799,22 +804,27 @@ function glide(world, r, steer, fwd, g = 0) {
   // The shallowest glide from here that clears the ground all the way to the line, as height per metre: the ground
   // under it, then points a set distance short of the line (the slope above the line is the steep part), along the
   // slope and along its heading.
+  // Each sampled rise is cleared on its own: the glide may lose at most (h - its height) over the run to it. (It was
+  // one straight line from the line through the steepest rise, so a 126 m knoll 250 m short of the line read as a
+  // 0.5 slope for the whole 15 km: the drop could neither glide nor dive, then plunged up to 177 m a tick near the line.)
   const ax = t.axis.x, az = t.axis.y, cosA = Math.max(0.3, r.dx * ax + r.dz * az), base = skyBase(world);
-  let rise = Math.max(0, surfaceAt(world, r.x, r.z, r.idx) - base) / run;
+  const runWas = run + progress;
+  let top = Math.max(0, surfaceAt(world, r.x, r.z, r.idx) - base), perM = h / runWas; // the highest ground ahead; the steepest the glide may fall per metre of progress
   for (const k of [6000, 4000, 3000, 2000, 1400, 1000, 700, 450, 250]) {
     if (k >= run) continue;
     const sa = run - k, sh = sa / cosA;
     const gy = Math.max(surfaceAt(world, r.x + ax * sa, r.z + az * sa, r.idx), surfaceAt(world, r.x + r.dx * sh, r.z + r.dz * sh, r.idx)) - base;
-    rise = Math.max(rise, gy / k);
+    top = Math.max(top, gy);
+    perM = Math.min(perM, (h - gy) / (sa + progress));
   }
   // Pulling out of a dive levels it off while the dive's speed lasts, eased in over about 0.6 s (no snap from down to up).
   const pullWant = fwd > 0 ? 0 : Math.min(1, (r.diveV ?? 0) / TUNE.pullFull);
   r.pullK = pullWant > (r.pullK ?? 0) ? Math.min(pullWant, (r.pullK ?? 0) + 0.08) : pullWant;
   const pull = r.pullK;
   r.diveHeld = fwd > 0 ? (r.diveHeld ?? 0) + 1 : 0;
-  const glideNom = Math.max(0, Math.min((h * progress) / (run + progress), h - rise * run)); // never glides under that line
+  const glideNom = Math.max(0, Math.min(perM * progress, h - top)); // never glides under a rise ahead
   const glideStep = glideNom * (1 - pull);
-  const diveRoom = Math.max(0, h - glideStep - rise * run);
+  const diveRoom = Math.max(0, h - glideStep - top); // from anywhere above every rise ahead, the glide still clears them all
   const diveStep = Math.min(diveRoom, r.diveLeft ?? TUNE.diveMeter, (TUNE.dropAlt / (TUNE.dropTicks * (world.dropScale ?? 1))) * TUNE.diveRate * dive * heavy * (TUNE.diveSteep + (1 - TUNE.diveSteep) * 2 * Math.min(1, r.diveHeld / TUNE.diveSteepTicks)));
   const rate = glideStep + diveStep;
   // Below the floor, climb to it with a climb speed that builds and fades by 0.6 m a tick, never in one jump.
@@ -1087,6 +1097,7 @@ function land(world, r) {
   // flank after a straight descent). The landing cut puts the camera behind this heading.
   clampToCourse(world, r);
   r.born = world.tick;
+  r.peak = r.volume; // the knockout floor counts from the water it lands with: a cloud caught and then lost to rams in the sky doesn't count
   r.low = Infinity;
   // It hits the ground still moving: the glide carries into the river (then fades to what the ground allows).
   r.speed = Math.max(TUNE.minSpeed, (r.glideV ?? 0) * TUNE.landCarry);
@@ -1197,7 +1208,7 @@ export function step(world, inputs) {
 // uphill, so a heading into a rise slides along the contour if it can, or the
 // water ponds a little and then waits for the player to turn.
 export const surgeReady = (world, r) => TUNE.surgeOn && !!r.surgeOn && isRacing(r) && !r.dropping && r.pooled < 0 && r.gougeT < 0 && !(r.surgeT >= 0)
-  && world.tick >= (r.surgeAt ?? 0) && r.volume - Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeShare) >= TUNE.gougeKeep * TUNE.startVolume;
+  && world.tick >= (r.surgeAt ?? 0) && r.volume - Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeCost) >= TUNE.gougeKeep * TUNE.startVolume;
 function moveRiver(world, r, { s: steer, f: fwd, g: glideIn = 0, k: skill, u: surge }) {
   // The opening shot (owner): nobody steers, players or bots; everyone glides straight at full throttle.
   if (r.dropping) return calm(r) ? glide(world, r, 0, 0, 1) : glide(world, r, steer, fwd, glideIn);
@@ -1223,7 +1234,7 @@ function moveRiver(world, r, { s: steer, f: fwd, g: glideIn = 0, k: skill, u: su
   if (skill && gougeReady(world, r)) startGouge(world, r);
   if (r.boost > 0 && --r.boost === 0) r.size = sizeOf(r.volume); // the boost's extra size goes with it
   if (surge && surgeReady(world, r)) {
-    const cost = Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeShare);
+    const cost = Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeCost);
     // Like Gouge, it never stops the head: the speed it has is kept and Surge adds to it.
     grow(r, -cost); r.surgeT = 0; const cool = coolOf(r, TUNE.surgeCool), build = buildTicks(r);
     r.surgeBuild = build; r.surgeFrom = r.speed; r.surgeLen = build + TUNE.surgeTicks;
@@ -1748,7 +1759,7 @@ function dropBumps(world) {
       const pa = a.volume * (ca + 1), pb = b.volume * (cb + 1), aWins = pa > pb || (pa === pb && a.id < b.id);
       const [win, lose, kl] = aWins ? [a, b, kb] : [b, a, ka];
       // A ram takes a real share (Burnout's takedown pays the hitter in what wins the race, bs flood-152).
-      const spill = TUNE.ramOnly ? lose.volume * TUNE.ramTake : Math.min(lose.volume * TUNE.bumpLossMax, lose.volume * TUNE.bumpLoss * 2 * (kl / TUNE.glideSpeed));
+      const spill = TUNE.ramOnly ? Math.min(lose.volume * TUNE.ramTake, Math.max(0, lose.volume - TUNE.ramFloor * TUNE.startVolume)) : Math.min(lose.volume * TUNE.bumpLossMax, lose.volume * TUNE.bumpLoss * 2 * (kl / TUNE.glideSpeed));
       const winSpill = spill * TUNE.bumpWinLoss, take = spill * TUNE.bumpTransfer;
       if (aWins) { lb = spill; la = winSpill; ga = take; } else { la = spill; lb = winSpill; gb = take; }
     } else {
@@ -2155,7 +2166,7 @@ function pulses(world) {
         if (TUNE.cutRide && p.amount > 0) for (const rd of world.rivers) {
           if (!rd.ch?.ride || rd.ch.o !== r.idx || rd.ch.at !== p.i - 1 || !isRacing(rd)) continue;
           // The wave splashes off the rider: it shoves the rider on, its water goes to the sky, the owner never gets it.
-          const shove = TUNE.ridePush * TUNE.baseSpeed * Math.min(1, p.amount / (rd.volume * TUNE.surgeShare));
+          const shove = TUNE.ridePush * TUNE.baseSpeed * Math.min(1, p.amount / (rd.volume * TUNE.pulseSurgeShare));
           rd.speed = Math.min(rd.speed + shove, TUNE.maxSpeed * (rd.mass ?? 1) * TUNE.surgeCap);
           world.sky = (world.sky ?? 0) + p.amount; p.amount = 0;
           world.events.push({ type: 'splash', river: rd.idx, owner: r.idx, tick: world.tick });
@@ -2230,7 +2241,7 @@ function pulses(world) {
         // the more water the pulse brings against what the river already
         // carries, past its usual top speed for a moment; its momentum then
         // carries it (heavy water slows only slowly).
-        const shove = TUNE.surge * TUNE.baseSpeed * Math.min(1, p.amount / (r.volume * TUNE.surgeShare));
+        const shove = TUNE.surge * TUNE.baseSpeed * Math.min(1, p.amount / (r.volume * TUNE.pulseSurgeShare));
         r.speed = Math.min(r.speed + shove, TUNE.maxSpeed * (r.mass ?? 1) * TUNE.surgeCap);
       }
       world.events.push({ type: 'swell', river: r.idx, amount: p.amount, lake: p.lake ?? -1, tick: world.tick });

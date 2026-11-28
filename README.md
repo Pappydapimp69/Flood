@@ -10,7 +10,7 @@ Steer with ← → (or A D). Falling: ↑ (W; the right stick up on a controller
 
 - **Gouge** (Space / E, pad A or B, or the GOUGE button): your river keeps its momentum and Gouge adds to it: more speed and a bigger head for 3 s, flowing over ground up to 80 m higher than usual. 10 s cooldown; costs water. Unlocks at 800,000 L.
 - **Surge** (Q / F, a pad bumper, or the SURGE button): adds a burst of speed on top of what you have, for 2 s. 8 s cooldown; costs water. Unlocks at 600,000 L, the same for every river.
-- **Map** (M, pad Y, or the MAP button): the whole run from above, the gold finish beach at the bottom.
+- **Looking ahead**: the map view (M / pad Y) is switched off for now; the right stick (or a drag on a phone) pulls the camera back and up to see the way down.
 - **Pause** (Esc / P, pad Start): resume, restart, music and effects volume, route preview and camera shake.
 - The white ribbon ahead of your river is where your water will go in the next 10 s if you let go of
   the stick: yellow where it slows, orange where it finds its way round a rise, red where it stalls.
@@ -37,6 +37,7 @@ Steer with ← → (or A D). Falling: ↑ (W; the right stick up on a controller
 - Every trail stays live water and keeps eroding as long as its river pours; a drained river's bed goes grey.
 
 ## Alpha testers
+The release gate, what alpha 1 contains and its known issues: `docs/alpha.md`.
 Send testers https://pappydapimp69.github.io/Flood/?alpha . That browser stays in feedback mode
 (`?alpha=off` turns it off): an **ALPHA · Feedback** button at the top, and **Send feedback** on the
 results and pause screens. The game logs each race (island, result, place, time, water, lakes, frame

@@ -230,6 +230,29 @@ test('drop: a ram (a dash into another drop) goes to whoever hits with more mome
   assert.ok(Math.hypot(b.kx, b.kz) > 0, 'not knocked');
 });
 
+test('drop: a ram never takes a drop below ramFloor of the starting water, and the knockout floor counts from landing', async () => {
+  const { rollIsland, knockoutFloor } = await import('../../src/shared/river.js');
+  const w = rollIsland(5, 2).world;
+  const a = addRiver(w, 'a', undefined, { drop: true }), b = addRiver(w, 'b', undefined, { drop: true });
+  Object.assign(a, { dx: 1, dz: 0 });
+  Object.assign(b, { x: a.x + 500, z: a.z, alt: a.alt, dx: 0, dz: 1 });
+  a.fallT = b.fallT = TUNE.dropCalm;
+  const floor = TUNE.ramFloor * TUNE.startVolume;
+  b.volume = floor * 1.05; b.peak = TUNE.startVolume * 1.6; // b caught a cloud, then lost most of it to rams
+  let bumped = null;
+  for (let k = 0; k < 60 && !bumped; k++) {
+    step(w, new Map([['a', { s: 0, f: k % 20 ? 0 : -1, g: 1 }], ['b', { s: 0, f: 0, g: -1 }]]));
+    bumped = w.events.splice(0).find((e) => e.type === 'bump');
+  }
+  assert.ok(bumped, 'no bump');
+  assert.ok(b.volume >= floor - 1, `rammed to ${Math.round(b.volume)} L, under the ram floor ${floor} L`);
+  assert.ok(b.volume < floor * 1.05, 'the ram took nothing at all above the floor');
+  b.peak = TUNE.startVolume * 1.6;
+  for (let k = 0; k < 4000 && b.dropping; k++) step(w, new Map([['a', { s: 0, f: 0, g: 1 }], ['b', { s: 0, f: 0, g: 1 }]]));
+  assert.ok(!b.dropping, 'b never landed');
+  assert.ok(b.volume >= knockoutFloor(b), `landed under its own knockout floor: ${Math.round(b.volume)} < ${Math.round(knockoutFloor(b))}`);
+});
+
 test('drop: a dive trades height for speed, and letting go bleeds the speed back into some height (a bird\'s dive)', () => {
   const make = () => { const w = rollIsland(5, 2).world; const r = addRiver(w, 'a', undefined, { drop: true }); r.fallT = TUNE.dropCalm; return { w, r }; };
   const a = make(), b = make();
@@ -239,7 +262,8 @@ test('drop: a dive trades height for speed, and letting go bleeds the speed back
   assert.ok(a.r.alt < b.r.alt, 'the diver should be lower');
   const v0 = a.r.diveV, alt0 = a.r.alt, steady = TUNE.dropAlt / TUNE.dropTicks;
   for (let k = 0; k < 20; k++) step(a.w, new Map([['a', { s: 0, f: 0, g: 1 }]]));
-  assert.ok(a.r.diveV < v0 * 0.6, 'the dive speed should bleed off once released');
+  // The bleed is TUNE.diveBleed a tick (eased for the swoop, ea8b20c): 20 ticks keep at most that share, with slack.
+  assert.ok(a.r.diveV < v0 * Math.pow(1 - TUNE.diveBleed, 20) * 1.02, `the dive speed should bleed off once released: ${a.r.diveV.toFixed(1)} of ${v0.toFixed(1)}`);
   assert.ok(a.r.alt > alt0 - 20 * steady, 'the pull-out should give some height back');
 });
 
