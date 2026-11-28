@@ -12,6 +12,9 @@ export function createAudio() {
   let voices = 0;
   const VOICES = 12, last = {};
   try { muted = localStorage.getItem('flood.muted') === '1'; } catch { /* no storage */ }
+  // Music and effects volumes, 0..1, from the settings panel.
+  let vol = { music: 1, sfx: 1 };
+  try { vol = { ...vol, ...JSON.parse(localStorage.getItem('flood.vol') || '{}') }; } catch { /* no storage */ }
 
   function start() {
     if (ctx || muted) return;
@@ -35,7 +38,7 @@ export function createAudio() {
       const soft = ctx.createBiquadFilter();
       soft.type = 'lowpass'; soft.frequency.value = 7000;
       sfxBus = ctx.createGain();
-      sfxBus.gain.value = muted ? 0 : 1;
+      sfxBus.gain.value = muted ? 0 : vol.sfx;
       sfxBus.connect(soft).connect(comp).connect(ctx.destination);
       const layer = (type, f, q) => {
         const src = ctx.createBufferSource();
@@ -138,7 +141,7 @@ export function createAudio() {
     if (buffers) return;
     buffers = {};
     musicBus = ctx.createGain();
-    musicBus.gain.value = muted ? 0 : 1;
+    musicBus.gain.value = muted ? 0 : vol.music;
     musicBus.connect(ctx.destination);
     for (const [name, url] of Object.entries(TRACKS)) {
       fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status))))
@@ -174,7 +177,7 @@ export function createAudio() {
   function startMusic() {
     if (!ctx || music) return;
     const out = ctx.createGain();
-    out.gain.value = muted ? 0 : 0.5;
+    out.gain.value = muted ? 0 : 0.5 * vol.music;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 2200;
@@ -220,6 +223,11 @@ export function createAudio() {
     hiss() { voice((t) => burst(t, 0.6, 'highpass', 2500, 5000, 0.12, 0.7), 'hiss', 0.45); },
     // Drawing water from a rival: a few bubbles.
     bubble() { voice((t) => tone(t, 320 + Math.random() * 280, 700 + Math.random() * 300, 0.09, 0.08), 'bubble', 0.12); },
+    // Gouge: the head rears up (a rising groan), then slams down (a heavy thud).
+    gougeWind() { voice((t) => [...tone(t, 55, 170, 0.8, 0.22), ...burst(t, 0.8, 'bandpass', 300, 1600, 0.12, 0.8)], 'gouge', 0.5); },
+    gouge(size = 1) { voice((t) => [...tone(t, 95, 32, 0.7, 0.5), ...burst(t, 1.1, 'lowpass', 2200, 140, 0.6 * Math.min(1.4, size), 0.5)], 'gouge', 0.5); },
+    // A basin filled on the Landslide: the hill groans, a deep rumble from Gouge's low tone, long and heavy.
+    slump(gain = 1) { voice((t) => [...tone(t, 70, 26, 1.8, 0.5 * gain), ...burst(t, 2.2, 'lowpass', 900, 90, 0.55 * gain, 0.35)], 'slump', 0.8); },
     // Reaching the sea: a wave crashing and a bright chime.
     finish(first) {
       voice((t) => burst(t, 2.6, 'lowpass', 1800, 300, 0.45, 0.6));
@@ -230,10 +238,17 @@ export function createAudio() {
       muted = !muted;
       try { localStorage.setItem('flood.muted', muted ? '1' : '0'); } catch { /* no storage */ }
       if (!muted) { start(); if (ctx) loadTracks(); }
-      if (music) music.out.gain.setTargetAtTime(muted ? 0 : 0.5, ctx.currentTime, 0.1);
-      if (musicBus) musicBus.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.1);
-      if (sfxBus) sfxBus.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.1);
+      if (music) music.out.gain.setTargetAtTime(muted ? 0 : 0.5 * vol.music, ctx.currentTime, 0.1);
+      if (musicBus) musicBus.gain.setTargetAtTime(muted ? 0 : vol.music, ctx.currentTime, 0.1);
+      if (sfxBus) sfxBus.gain.setTargetAtTime(muted ? 0 : vol.sfx, ctx.currentTime, 0.1);
       return muted;
+    },
+    get volumes() { return { ...vol }; },
+    setVolumes(v) {
+      vol = { ...vol, ...v };
+      try { localStorage.setItem('flood.vol', JSON.stringify(vol)); } catch { /* no storage */ }
+      if (ctx && musicBus) musicBus.gain.setTargetAtTime(muted ? 0 : vol.music, ctx.currentTime, 0.05);
+      if (ctx && sfxBus) sfxBus.gain.setTargetAtTime(muted ? 0 : vol.sfx, ctx.currentTime, 0.05);
     },
     get muted() { return muted; },
     get playing() { return playing?.name ?? (music ? 'generative' : null); },

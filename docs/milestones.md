@@ -171,7 +171,7 @@ entries below for context. Each ends with a log entry here.
 
 **Built** (ADR 0003)
 - Cutting depth from size and speed; contact siphons water from the shallower river each tick
-  (1.2% at a full lead, 5% deadband, 1.5% cap); out below 40% of starting water.
+  (1.2% at a full lead, 5% deadband, 1.5% cap); out below 40% of starting water. (Later: 4% / 5% cap and out below half your peak, ADR 0007.)
 - Live rival channels no longer shape the surface others flow on — crossing costs water, never
   traps. Dry beds are still terrain.
 - Bots compare depth instead of volume.
@@ -267,7 +267,7 @@ biggest at 60 s won 0/10 (no snowball).
 
 ## M16 — The drop and the map, like the trailer (done)
 - Every river has its own colour; falling, it is a comet with a tail pointing back along its fall.
-- Opening shot (4.5 s, any key or click skips): from low on the island looking up at the summit as the
+- Opening shot (4.5 s, unskippable since 2026-11-11): from low on the island looking up at the summit as the
   named comets rain in; the HUD and guides stay hidden until it ends.
 - Rival names in the trailer's spirit (riverboi, mizu_chan, LaCascade, torrent99, ...), shown over the
   comets while falling. Landing throws a splash. The map shows each river's course in its colour.
@@ -295,41 +295,217 @@ biggest at 60 s won 0/10 (no snowball).
 - Music crossfades with an equal-power curve between the menu and race pieces.
 - Verified only by levels (headless analyser on the output: peaks 0.07-0.3, no clipping), not by ear.
 
----
+## M20 — Skills, a readable race, and records (2026-11-02, from Brain training)
+Each step was measured on the sim first (Brain docs: train-plan-2026-11-02*.md, audit-2026-11-02.md).
+- One finish beach: the coast where the slope meets the sea; other coasts carry you to it on a current.
+- Gouge: a 3 s climb boost (+80 m x size), 10 s cooldown. Surge: a 2 s speed burst, 8 s cooldown; the only
+  lever that gave rivers at the back any comeback (3 of 18 vs 0 for water levers). Bots use both, but not
+  with a deeper rival beside them (the wind-up is a 23% siphon risk).
+- Route preview: the real movement rules run on a copy of your river (9 m off at 1 km, against 306 m for
+  a terrain trace). It shows where the water goes, not which way is faster: no preview could tell that.
+- Map view frames the whole run top-down with the finish marked; cloud markers out to 5 km.
+- Lakes stay lakes (slow level-drop evaporation, outlets stop 4 m under the start level); faster bank cuts.
+- Map: 20 lake bowls, a wider winding corridor, storms 2.5 km across, drop clouds inside the drop zone.
+- Waves hit harder (2.5x base) and carried speed fades in 1.1 s, not 0.27 s.
+- Results: stars against this race's own baselines (beach, the middle of the field, first) and a record
+  kept in the browser (races, wins, best place, fastest, stars) with personal bests called out.
+- Pause and settings (volumes, route preview, camera shake); a first-race coach, one step at a time.
+- Desync fingerprint covers the ground; spray drawn as round droplets.
+- Open: tensions T188 (wind-up length), T189 (skill cost vs size), T184 (eroded terrain), T180 (race ending).
 
-# Orphan rebuild (`flood-orphan`, plan in `docs/plan.md`)
+## M21 — Knockouts, a fair start line and a way back (2026-11-09, from Brain + ZaneGPT)
+Measured headless on bot races first (12 rivers, sky drop on), then built.
+- Knockouts again (ADR 0007): 0 in 12 races before, because rivers outgrow a fixed 40%-of-start floor.
+  Out below half your peak (or 40% of the start), and a stronger drain (4% a tick, 5% cap): 2.25 a race.
+- A knocked-out river's water goes to the river that drained it (ADR 0006, Brain T178).
+- The start line is a wall: a landed river slides along it and never travels back behind it.
+- Far behind the leader (3 km), Surge unlocks whatever your size: the last three at 60 s reached the
+  top half 20 of 108 times, against 11 (36 races). A Surge scaled by the gap added nothing.
+- Phones: adaptive resolution steps the pixel ratio down (to 0.75) when frames run under about 40 fps.
+- Tests: the online lobby waits 15 s (slow pages were seated as spectators), and the gamepad look
+  check waits on the camera, not the clock.
+- Checked and left alone: following a rival is no longer measurably slower (1.01x and 0.89x on two
+  island sets), so no caption claims it. Online play stays off on the published page (it needs a host).
+- Open: T184 (eroded terrain) and T189 (skill cost) keep their defaults: noise terrain, a flat 10%.
 
-## P0 — Port (done)
-- Flood d575e66 brought over unchanged as the starting point; 55 unit tests, smoke, play, online pass.
+## M22 — The descent, audited (2026-11-09)
+Owner: "the descent sucks". Measured first (Brain flood#E126: time to first event and longest quiet gap).
+- Keyboard ↑ is full glide throttle as well as a dive. Nothing on a keyboard set the throttle, so a
+  keyboard drop topped out at 1.5x while pads and bots reached 1.8-2.2x and it landed last however well
+  it was flown. Holding ↑ now lands at 34-37 s, ahead of the bots (median 58 s).
+- 16 sky clouds (was 10), each at the height a steady fall passes it, same total water: an engaged
+  drop's longest quiet stretch 18 s -> 13 s (worst 29 -> 16), cloud water median 14k -> 22k L.
+- HUD while falling: "IN THE SKY · n of 12 landed" instead of #12/12; tags stay whole on screen, step
+  apart instead of stacking, stay clear of the altimeter, and off-screen rivals get none; a cloud above
+  you says "m above" (it said "-300 m below"); the footer's race controls hide; one short hint.
+- Haze thins with the drop's height (aerosol scale height 1.5 km): the island reads from 7 km up.
+- Audit of M21 against the descent: no knockouts while falling, no river behind the line, Surge not
+  handed to drops on landing.
 
-## P1 — Stream-power erosion, measured (done, off by default)
-- `generateIsland(seed, { erode })`: FastScape-style pass, four-way routing, blurred, faded over the
-  summits. 8 islands × 12 bots: concavity θ 0.05 → 0.30, median finish 398 → 623 s, low-ground
-  speed 155 → 107 m/s, +1.7 s to build. Off by default; T184 stays the owner's call (ADR 0004).
+## M23 — A tighter descent and a more contested map (2026-11-09)
+Owner: "make the race map more competitive" and "the descent is still sloppy". Measured first, bots only.
+- Descent: a weaving, diving player had 13.2 height jolts a minute (the floor shoved it up as hills
+  passed under, up to 13 m a tick; near the line the ceiling dropped it up to 52 m a tick) and 7.3 sideways
+  jolts (the lane wall re-placed it, up to 17 m a tick). Now: the floor looks 1.5 s ahead and the climb
+  speeds up and fades by 0.6 m a tick; the ceiling pulls at most 6 m a tick faster than the fall; the lane
+  wall is a 150 m cushion that fades outward motion (always moving on down the lane). 1.8 and 3.3 jolts a minute.
+- Descent: drops turned at 92 deg/s but the camera may turn 45 (Brain T182), so the view lagged 47 deg
+  behind a 1 s turn. Both now 52 deg/s (still under T182's 60). Turning away from downhill eases off from
+  45 deg instead of stopping dead at 70.
+- Map: rivals are rarely near each other (median nearest rival about 2 km; within 400 m about 4% of
+  racing time), so the fight is cutting rivals' channels. A stronger centre trough (ISLAND.trough 60 -> 200)
+  raised channel contacts 17% on two fresh island sets (12 and 16 races) with finishes held. More gates
+  bunched rivers (14% near a rival) but cost finishes; a narrower corridor, more lakes or a narrower landing
+  did nothing reliable.
+- Fixed on the way: the sea current could clip a shore cell 0.23 m above the sea and leave a river
+  flowing back and forth for good; the start-line wall no longer applies at sea.
+- Tests: the forest test checks the tree rule itself (a small river made fast by a slope breaks through,
+  by design); the online test decodes frames (a falling steer travels with the glide throttle).
+- Open: the river leading 60 s after landing wins 12-13 of 16 races. That is speed parity, not the map.
 
-## P2–P3 — River, camera, lakes (carried)
-- Ported rules and their tests cover the video's landing, flow, chase camera and lake growth.
+## Skill gap benchmark (2026-11-12)
+- `npm run gap` (`tools/skill-gap.mjs`): one steered river among eleven unsteered, same island and seat,
+  steered three ways. 10 islands x 2 seats, no drop: unsteered mean place 5.9 (finished 6 of 20); the bot
+  2.2 (finished 20, won 5); the look-ahead planner (`src/shared/lookahead.js`, steering only) 1.5 (won 11).
+  Steering decides the race; the bot gives away about 10% of the time to the planner.
+- Among 11 bots with the drop (6 islands) the planner placed 1, 2, 2, 3, 3 and once did not finish:
+  a strong rival, not an unbeatable one. `?rival=look` puts it in a solo race as LOOKAHEAD (worker).
+- Open: an unsteered river won 3 of 20 from its seat alone, and beat the planner in 9 of 20.
+- Open: the gamepad play check fails on main ("A did not leave the splash"), before this change.
 
-## P4 — Rival water, no lava (done)
-- The trailer's red stretch reads (from its HUD) as a rival's water being drained, so lava is off
-  (`TUNE.lavaFlows: 0`; 2 restores it) and rivals' ribbons and surges run in their own colour.
+## Dash, and wall ridges (2026-11-12, owner: float becomes dash; ridges and canyons must shape the course)
+- Descent: down is Dash, not float. Twice the glide speed for 1 s, ready again 5 s after it fired; nothing slows
+  the fall any more. Rain clouds sit at or under a steady fall (nobody can stay up for a higher one). Bots dash
+  after a drop that is getting away, clear of one they let go, for a far cloud, and half as often as they could when cruising.
+- Terrain: two spines per island (`ISLAND.spines`), walls 300 m tall and about 5 km long through the switchback
+  and the terraces, off-centre and slanted, so the course forks into a narrow canyon and a wide valley.
+- Measured (`npm run gap` on 6 islands x 2 seats, and 120 unsteered rivers on 10 islands): the spines changed no
+  result. Unsteered rivers finished 61 of 120 (58 before), median 262 s (258); the planner and the bot kept their
+  places and times. A dam across the wide valley (`SPINE.dam`, off) changed nothing either: its lake is skated across.
+- Why: the rules make every obstacle soft. Blocked water is walked round along the fill route (unsteered rivers
+  spend 36% of their racing time on it), lakes cost no time, and Gouge lifts a head 80 m. A wall along the flow
+  with the same valley either side is not a decision.
+- Open: steering is worth a factor of two in time (planner about 135 s, unsteered about 260 s) yet feels optional.
+  Next to try: hitting rock stops the head dead and the route out only starts after a wait, so a wall costs
+  seconds unless it is steered round.
 
-## P5 — Drop and lobby density (done)
-- Falling rivers are columns of their own water from the sky; rival names pinned to the ground
-  under each drop by a leader line.
-- `tools/density-bench.mjs` (4 islands per size): the start band is 1.3–1.9 km² whatever the lobby,
-  so 12 → 80 rivers is 8 → 50 per km². None are out within 10 s of landing at any size; at 80 a
-  median 1 (max 3) within 60 s. The rings seat only 15–18 rivers 600 m apart, so beyond that spawns
-  crowd. T159's lean (12–16) stays the default.
+## Second try: fast water along the walls (2026-11-13)
+- Found in the speed rule: the slope bonus saturates at about a 4.5% grade and the course averages 5%, so every
+  route down runs at one pace and only distance counts. That, more than the autopilot, is why terrain did not matter.
+- Built: a chute, a strip about 500 m wide along the foot of each spine on its far side, where water runs 35%
+  faster (`TUNE.canyonBoost`, `terrain.fast`, shown as dark wet rock). The spines moved out to 0.30-0.42 of the
+  half-width, so reaching a chute means leaving the centre line and holding a line beside the wall.
+- Measured (6 islands x 2 seats): not proven. The planner's times and places did not improve (it looks 8 s ahead,
+  the chute is a 30 s commitment). With the whole canyon fast, unsteered rivers fell in by their seat and won;
+  hence the thin strip. A bot pull toward the chute ran bots into the walls, so it is off (`TUNE_BOT.canyon`).
+- Regression to settle before merging: with the spines this far out one bot run in 12 never finished (none
+  did with the spines nearer the centre), and unsteered finishes fell from 5 of 12 to 3.
+- Open: whether a player feels it. Agents cannot say; it needs hands on it.
 
-## P6–P7 — Map, HUD, finish (done)
-- M pulls the camera up off the river to a top-down island, sea end up, routes in their colours.
-- Rank: white, gold at #1, pink flash on a lost place, yellow on a won one; litres yellow while
-  climbing fast. Reaching the sea sends a white ring out from the mouth.
-- `npm run trailer` checks all four (each failed with its feature broken on purpose); in CI.
+## Light with depth (2026-11-13, owner: it is visually flat)
+- Cause: nothing cast a shadow, the sky fill was half the sun's strength, and the sky was one flat colour.
+- Baked light (`src/client/terrainMesh.js`): once per island, march from every ground cell toward the sun over the
+  displayed heights and darken what is hidden (cool, soft-edged), and darken hollows by how much sky they see.
+  Trees throw shadows the same way (`castTrees`) and take the shade of the hill they stand behind. No shadow maps,
+  nothing per frame. The grid is 100 m a cell: hills, walls and stands cast shadows; a lone boulder does not.
+- Sun lower (27 degrees) and warmer, sky fill weaker and cooler; trees darken toward the ground so they stand on it.
+- Sky: a dome from the haze colour at the horizon to deeper blue overhead, with a glow round the sun.
+- Checked by eye on before / after screenshots (seed 4, ground and falling views), not on a phone.
 
-## P8–P10 — Budget, online, sound (checked)
-- Draw calls 83 → 88 falling, 53 → 52 racing; triangles +0.2% (1.4 M, unchanged from the port).
-- Online: `FLOOD_ERODE=1 npm run online` races two browsers on an eroded island without desync; the
-  test fails if a client ignores the server's erosion flag.
-- Sound unchanged (the lava hiss no longer fires). Not checked by ear.
+## Ground cover that follows the land (2026-11-13)
+- The baked light moved out of the vertex colours into its own attribute (`shade`): the shader tells grass, rock
+  and lake bed apart by colour, and a cool shadow tint in the colour made shaded grass read as a lake bed.
+- The sun is aimed per island, from the side of its course (`sunOf`): with a fixed compass sun some islands had
+  the whole start in the summits' shadow.
+- Cover (`damp` attribute: hollows and lake shores damp, crests dry): lush green where water gathers, straw on the
+  crests, rust bracken on drier slopes, pale tussock, bare stone on spurs, tufts close up; turf and lichen break
+  up the stone of the high ground. A brighter meadow green under it all.
+- Checked by eye on one island's opening view (seed 4); the lower course and phones are unchecked.
+- Edges (same day): cover patches no longer fade across hundreds of metres. Each wins where its measure, pushed by
+  fine detail noise, crosses a threshold in a narrow band (height-blend style); the band widens with distance so
+  far edges do not shimmer. Checked by eye on seed 4's opening view.
+
+## Next build: skills build up with weight (agreed 2026-11-13, not built)
+- Gouge and Surge stop being an instant jump: the speed builds over a time that grows with the river, then the
+  full boost runs its whole length, and the cooldown starts only when it ends.
+- Build time follows size (the cube root of volume) by the middle curve: time = T x (s / s0)^1.5, computed as
+  s x sqrt(s) (no pow: the sim stays bit-identical). Anchored at 1 s for 1.5M L. Gives about 1.6 s at 4M L and
+  2.3 s at 8M L; it bends over with size, so no cap is needed. The anchor is a starting point to tune by hand.
+- Gouge's extra height comes at once; only its speed builds, or a river blocked at a rise waits at the wall.
+- The head never stops during the build (an earlier wind-up that held it still was removed: rivals drained it).
+- Also correct: an earlier note here that speed "tops out" was wrong. Measured, large rivers run about 50% faster
+  than small ones on plain ground (carried pulse momentum); the missing piece is that carried speed on flats and
+  lakes fades at one rate for every size.
+
+## Rules: skills with weight, momentum by size, pebble lake banks (2026-11-13)
+- Gouge and Surge build up (`buildTicks`): 1 s at 1.5M L, by (size ratio)^1.5, eased in; then the full boost
+  runs; the cooldown starts when it ends. Gouge's extra height comes at once.
+- On flats and lakes carried speed fades by 1% a tick divided by size: twice the size, half the fade.
+- Lake banks are pebble: an outlet is first cut to a quarter of the head's depth and wears at a quarter of the
+  old rate, down at most to 1 m over the lake's bed. The hidden 4 m stop is gone.
+- Rock spines are off (`ISLAND.spines = 0`): they changed no result and, on seed 43, a bot could not finish
+  with them (it finished second without). The chute code stays for when they return in another form.
+- Tested lightly: unit tests pass (four updated to the new rules, one added for the build curve); render smoke
+  passes; one benchmark pass (6 islands x 2 seats). Not tuned or felt by hand; the benchmark was not rerun
+  after the spines went off, beyond the one race that had failed.
+
+## Controls and the descent, tightened (2026-11-13, owner)
+- A landed river's turn eases toward the stick and out again (`TUNE.turnEase` 0.3, about 7 ticks), not a full
+  step at once. Bots turn the same way, so skill-gap numbers from before this date are not comparable.
+- Dash on a phone: it never fired while the DIVE toggle was on (the two were summed to zero; dash now wins), and
+  a quick tap could start and end between two ticks and be lost (dash is latched now, on the client and the
+  server, like a steer tap). The touch play check holds DASH with DIVE on, and taps it down and up in one task.
+- Tried and reverted the same day: the falling tilt on the right stick with the descent on the left. It broke
+  the rule that the left stick only steers; the gamepad descent play check caught it.
+- The descent lasts half as long again (`dropTicks` 2400: a straight drop measured 108-115 s on three islands,
+  was 68-75 s). Measured first: a quarter of the fall height or of the glide speed changes the time hardly at
+  all (the start point moves with the glide speed, and the drop lands at the line either way).
+- Descent clouds: 24 (was 16), same total water, each at random inside its own slice of the run. With 16 fully
+  random clouds over 120 s the longest empty stretch averaged 20 s (worst 28 s); now 11 s on average.
+- The "bot that never finishes" (seed 8, seat 8, without the drop) is not stuck: it flows the whole time and is
+  5.7 km from the beach when the 3 minutes after the first finisher run out. Its seat starts 46 km from the sea
+  by water, behind a lake. The skill-gap tool seats rivers on the summit ring; the game itself starts everyone
+  on the fair line after the drop, so this is the benchmark's seat, not a race bug.
+
+## Descent room, carving costs water, pebble ridges (2026-11-14, owner play tests)
+- Landing keeps the flight heading, held within 60 degrees of downhill (it took the local steepest slope and
+  could face 90 degrees sideways); the landing cut puts the camera behind it. Measured: landings past 60
+  degrees 12, 1 and 5 of 12 on seeds 4, 43, 99, now 0.
+- The descent covers more ground in the same 120 s: glide 82.5 -> 95 m/s. The island sits 0.16 toward the
+  sea end (`ISLAND.shift`) and its far side tapers over 0.45 instead of 0.2, so every comet starts over the
+  mountain (was 12, 9 and 11 of 12 over the sea). `node tools/descent-check.mjs <seeds>` counts both, and the
+  sky clouds the bots never reach (none on 8 seeds, so their placement is unchanged).
+- Carving costs water: the head pays `carveCost` litres per square metre of channel for every metre it moves,
+  and the trickle is flat (no growth with length). 3 seeds x 12 bots: median water at the end 4.1M -> 1.3M L.
+- Ridges: three banks of pebble under turf across the slope (18, 45 and 30 m), slanting down to a gap near
+  one wall; worn past 2 m of turf they wear at a quarter of the rate. Pale crest line, shaded lee.
+- Cost, measured lightly (same 3 seeds, 12 bots): finishers 31 -> 23 of 36, knockouts 3 -> 10, winning time
+  127 -> 152 s. Not tuned; not played by hand.
+
+## Playable pass (2026-11-16, Claude owns the game)
+- Every test suite green: unit (80), smoke, play (now with a whole tutorial run), online, alpha. Two unit tests
+  still described replaced rules (heads draining on touch, Surge for the tail); they test the current rules now.
+  Heads on the very same spot had no direction to bounce apart in; they are knocked across the deeper's heading.
+- Skills arrive in the race: Surge at 600k L, Gouge at 800k L, one threshold for every river (at 1.2M and 1.5M,
+  bots got Surge about 95 s into a 150 s race and half never got Gouge; now about 40 s and 80 s after landing).
+- Landslide: rock breaks off the valley's highest steep face within 6 km (it fell off the floor on the full-size
+  maps), warns 8-16 s before falling, the dam grows as the blocks come to rest, the basin fills in 3-9 s from the
+  latched lakes and upstream rivers, and the outburst scours the rest of the dam to 6 m of rubble (the 110 m
+  remnant held rivers away from the breach for up to a minute). `tools/slide-times.mjs` measures it.
+- Screen: the feed folds repeats, each lake's overflow is said once a race and only within 3 km, lake tags only
+  for the nearest three ahead, tags keep off the HUD boxes, the help line sits clear of the buttons and hides
+  under the menu.
+- Measured: 12-bot races finish 9-11 of 12 with 1-2 knockouts; a sim tick takes 0.2-0.35 ms (13 ms at worst).
+
+## The landslide as a move (2026-11-17, owner: it felt like something that happens, after you'd passed)
+- The river that reaches the last ringed lake sets the slope off, and it comes down on the first steep face about
+  7 km down the course from the leader (`SLIDE.ahead`), not at a spot fixed when the map was made. The latcher
+  rides the burst wherever it is (Blue Shell lesson, bs flood-141: the user of a leader-targeting item must gain).
+- Before the trigger nothing marks a slope; the rings and their latches are the setup. The messages name who set
+  it off and whom it falls ahead of, with the distance.
+- Measured on six seeds (12 bots): the leader was 6.1-8.0 km above the dam when it was set off, no river got past
+  before it closed (one on one seed), warnings 10-12 s, fills 2-12 s, no river held in the basin over 8 s, and
+  the latcher rode the flood every time.
+- Spot search: no lake on the dam line within 700 m of the valley's middle (2.5 km ruled out nearly every spot on
+  the ski course); course centres computed once a map as plain data (a function on the world broke the planner
+  worker's copy of it).

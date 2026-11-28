@@ -4,13 +4,14 @@
 import { createRequire } from 'node:module';
 import { startServer } from '../src/server/server.mjs';
 import { Room } from '../src/server/room.js';
-import { FP_EVERY } from '../src/shared/protocol.js';
+import { FP_EVERY, decodeFrame } from '../src/shared/protocol.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const shotDir = process.argv[2];
 
-// FLOOD_ERODE=1 runs the same race on a stream-power eroded island (ADR 0004).
-const room = new Room({ seed: 7, opts: { lobbyMs: 2000, ...(process.env.FLOOD_ERODE === '1' ? { erode: true } : {}) } });
+// A long lobby: a page that loads slowly under software GL must still join before the race starts,
+// or it is seated as a spectator and the test times out on 'you null'.
+const room = new Room({ seed: 7, opts: { lobbyMs: 15000 } });
 const srv = await startServer({ port: 0, host: '127.0.0.1', room });
 const base = `http://127.0.0.1:${srv.port}/`;
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
@@ -42,7 +43,7 @@ function checkPrints(v, who) {
 let errs = [];
 try {
   const ctxA = await browser.newContext({ viewport: { width: 800, height: 500 } });
-  const ctxB = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+  const ctxB = await browser.newContext({ viewport: { width: 700, height: 390 }, hasTouch: true, isMobile: true });
   const a = await ctxA.newPage(), b = await ctxB.newPage();
   errs = [];
   for (const p of [a, b]) p.on('pageerror', (e) => errs.push(e.message));
@@ -51,19 +52,15 @@ try {
   const va = await until(a, (v) => v.you, 'A in race');
   const vb = await until(b, (v) => v.you, 'B in race');
   if (va.you === vb.you) throw new Error('both players got the same seat');
-  // Both clients build the island the server raced on, eroded or not.
-  const want = process.env.FLOOD_ERODE === '1';
-  for (const p of [a, b]) {
-    const eroded = await p.evaluate(() => __flood.world.terrain.eroded);
-    if (eroded !== want || room.world.terrain.eroded !== want) throw new Error(`island erosion: client ${eroded}, server ${room.world.terrain.eroded}, wanted ${want}`);
-  }
   const slotA = room.ids.indexOf(va.you);
 
-  // Hold left until the server has stamped it into a frame (the page may render slowly).
+  // Hold left until the server has stamped it into a frame (the page may render slowly). Falling, a
+  // steer travels with the glide throttle, so decode the frame rather than look for the bare left char.
+  const steeredLeft = (f) => { const v = decodeFrame(room.ids, f).get(va.you); return (typeof v === 'object' ? v.s : v) === -1; };
   await a.keyboard.down('ArrowLeft');
-  for (let i = 0; i < 300 && !room.log.some((f) => f[slotA] === '-'); i++) await a.waitForTimeout(50);
+  for (let i = 0; i < 300 && !room.log.some(steeredLeft); i++) await a.waitForTimeout(50);
   await a.keyboard.up('ArrowLeft');
-  if (!room.log.some((f) => f[slotA] === '-')) throw new Error('A steering never reached the server');
+  if (!room.log.some(steeredLeft)) throw new Error('A steering never reached the server');
   await until(a, (v) => v.tick > 2 * FP_EVERY + 10, 'A past two checks');
   console.log(`ok   both players in one race (${room.ids.length} rivers), A's steering reached the server`);
 

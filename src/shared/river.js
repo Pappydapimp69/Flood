@@ -10,16 +10,26 @@ export const DT = 1 / TICK_HZ;
 
 export const TUNE = {
   turnStep: 0.06, // radians per tick at full steer, at starting size
+  turnEase: 0.3, // share of the way a landed river's turn moves to the stick each tick (about 7 ticks to near full)
   minSpeed: 18, // m/s, water always creeps
+  landCarry: 0.8, // share of the drop's glide speed the river keeps on landing (was none: landing was a hard brake)
   baseSpeed: 55, // m/s on level ground at starting size
-  slopeSpeed: 1800, // extra m/s per unit downhill slope
+  slopeSpeed: 1800, // m/s lost per unit of uphill slope (climbing)
+  // Downhill, speed levels off instead of rising with steepness (T181, owner
+  // 2026-11-06): extra speed = satSpeed * (1 - e^(-slope / satSlope)).
+  satSpeed: 90, satSlope: 0.015,
+  // Every momentum loss a landed river takes is 10% less than it was (owner, 2026-11-16): climbs, slowing, forest,
+  // trees felled, lava and being blocked.
+  climbDrag: 0.027, // share of speed a climb takes per tick at a 5% rise, boosted or not (was 0.03)
   maxSpeed: 240,
-  speedEase: 0.12, // share of the way to target speed per tick, at starting size
+  speedEase: 0.2, // share of the way to target speed per tick, at starting size, speeding up (was 0.12: regaining speed felt slow)...
+  slowEase: 0.027, // (was 0.03) ...and slowing down (divided by size): carried speed halves in about 1.1 s, not 0.27 s
   climb: 1.5, // metres any head can rise over before it is blocked, before its head height
   headPerSize: 2, // metres the water stands at the head per unit of size: what it can push over
   headLook: 150,
   climbSpeed: 40, // m/s: below this a head aimed uphill can't run up the slope // metres ahead a rise is judged against the head // metres the head may sit above the lowest point it has reached
-  bankCut: 0.5, // metres a head on a lake cuts into the bank it's pushing on, per tick, times size
+  bankCut: 1.5, // metres a head on a lake cuts into the bank it's pushing on, per tick, times size
+  // (fast: with lakes full, a slow cut held heads against banks for a quarter of their slow time)
   cutMax: 40, // metres above the lake, times size: the highest rim a head can cut through
   cutTicks: 120, // a bank still not cut through after 6 s: make for the lake's lowest exit
   pool: 0.15, // metres a stuck head's water rises per tick, times size: the hollow fills, then spills
@@ -33,9 +43,16 @@ export const TUNE = {
   maxWidth: 420,
   // Mass. Volume is in litres; size = (volume / start) ^ 1/4. More mass: more
   // momentum (slower to speed up, slow down and turn), faster flow, deeper cuts.
-  startVolume: 1_000_000,
-  trickle: 25, // litres gained per metre of trail: longer trails hold more water
-  speedPerSize: 1, // speed multiplier gained per unit of size above 1: twice the size, twice the speed
+  startVolume: 500_000,
+  trickle: 25, // litres gained per metre of trail, every metre alike (owner, 2026-11-14: was x(1 + length / 4000),
+  // which grew every river with time alone, and with the carving cost below it still would have)
+  // Carving costs water (owner, 2026-11-14): the head pays for every metre it moves, as litres per square
+  // metre of the channel it cuts there (width times depth, uncapped: size squared, faster deeper). A river
+  // that only flows settles where the trickle pays for its carving (3 seeds x 12 bots: median water at the end
+  // 4.1M L -> 1.3M, largest 6.6M -> 3.0M, at 0.008); lakes, clouds, storms
+  // and rivals' water are what grow it past that. Paid on every metre, old beds too, so riding one is no free lunch.
+  carveCost: 0.008,
+  speedPerSize: 0.1, // speed multiplier gained per unit of size above 1: twice the size, +10% (real rivers barely speed up as they grow: T175, owner 2026-11-06)
   // Lakes are reservoirs. They hold still until water flows in: every river
   // pouring in raises the level (its own volume holds while its head is in).
   // A river leaving cuts an outlet as deep as its head; water over that lip
@@ -50,12 +67,18 @@ export const TUNE = {
   outletK: 3000, // litres per tick an outlet carries at 1 m of water over its lip, starting width
   erodeK: 0.002, // metres an outlet erodes per tick, per metre of water over its lip, times the river's size
   outletMax: 40, // metres: most water over a lip that counts
+  outletDrain: 4, // (no longer used: pebble banks replaced this hard stop, 2026-11-13)
+  // Lake banks are pebble (owner, 2026-11-13): an outlet is first cut to pebbleCut of the head's depth,
+  // and wears down at pebbleWear of the rate turf would, so a drain deepens slowly instead of stopping
+  // dead 4 m down. It can wear down to pebbleBed above the lake's bed, never into a hole.
+  pebbleCut: 0.25, pebbleWear: 0.25, pebbleBed: 1,
   spillK: 4000, // litres per tick a lake spills at 1 m over its rim
   spillDepth: 2, // metres a spill cuts its channel (it never erodes)
   spillWidth: 50, // metres
   spillCells: 160, // longest spill channel, cells
   shallowWater: 0.3, // metres of standing water that count as under water (no digging)
-  levelGlide: 0.997, // on level water or flats, speed fades only this much per tick: momentum carries
+  levelGlide: 0.99, // on level water or flats, carried speed fades this much per tick at starting size: halves in about 3.5 s (owner: it carried too long);
+  // a bigger river fades slower, by its size (owner, 2026-11-13: more water, more momentum)
   joinShare: 0, // nothing taken at once on joining: only what flows out is added
   fullAt: 0.999, // a lake this full is level ground you flow across
   maxPoolTicks: 200, // guaranteed exit: after 10 s pooled, the basin tops up and spills
@@ -68,6 +91,53 @@ export const TUNE = {
   stuckWear: 0.5, // ...and wears the ground the way it's pushing down this many metres a tick, times size...
   stuckWearCells: 3, // ...this many cells out along its heading
   stuckWearMax: 40, // metres the ground can be worn down
+  // A skill presses through (owner: skills are power and choice): blocked while boosted or surging, the head
+  // holds its heading and wears the rise ahead down this many metres a tick, times size (Surge half), up to pressWearMax.
+  pressWear: 4, pressWearMax: 90,
+  beachRadius: 3000, // metres of coast either side of where the slope meets the sea: the one finish
+  seaCurrent: 150, // m/s: the current that carries a river off the wrong coast along to the beach
+  // Gouge, a skill: the head rears up and slams down, and for gougeBoost the
+  // water can run over ground far higher than it normally can, uphill where
+  // it's aimed, without the climb bleeding its speed. It never stops the head
+  // (owner, 2026-11-03: no wind-up pause, so T188 is moot), and it spends water.
+  gougeAdd: 1.5, // times base speed Gouge adds on top of the speed the head already has
+  gougeFloor: 140, // ...and at least this many m/s for the whole boost, from a standstill too; climbs can't drain it below
+  gougeGrow: 0.5, // size it adds for the boost (a taller, deeper head; gone when the boost ends)
+  gougeBoost: 60, // ticks the boost lasts (3 s)
+  gougeLift: 80, // metres higher than usual the head can pass over while boosted
+  gougeRise: 2, // metres: a bot presses it only for a rise at least this far above what it can climb...
+  gougeLook: 4, // ...within this many cells along its heading
+  gougeShare: 0.1, // share of the river's volume each gouge spends...
+  gougeMinCost: 80_000, // ...but never less than this many litres
+  gougeKeep: 0.5, // share of the starting volume a river must keep after paying
+  gougeCool: 240, // ticks from one gouge to the next (12 s; owner +1 s twice)
+  cutRide: true, cutSpan: 2, rideTicks: 50, rideLeak: 0.002, ridePush: 1.2, // cuts vs rides (owner): span in channel widths; leak per tick; wave shove x base speed
+  lakeJunctions: false, // waves end at lakes, shared over every outlet (off: 4 test races went 7.5 -> 4.5 finishes, first finish 97 -> 204 s)
+  rockBelow: 1000, // the summit is rock down to this far below the start line: no erosion there (owner)
+  gougeDeepen: 0.05, // each gouge deepens the river's whole channel by this share (owner, 2026-11-09)
+  gougeSizeCost: false, // experiment: cost share x size (big rivers pay more)
+  // Surge, the second skill: a short wind-up, then
+  // a burst of speed on the flat; costs water, its own cooldown.
+  surgeOn: true,
+  surgeTicks: 40, // ticks of burst (2 s)
+  surgeAdd: 2, // times base speed Surge adds on top of the speed the head already has
+  surgeFloor: 110, // ...and at least this many m/s while it lasts
+  surgeShare: 0.08, // share of volume each surge spends (min gougeMinCost)
+  surgeCool: 180, // ticks from one surge to the next (9 s; owner +1 s)
+  lakeCoolPer: 0.001, lakeCoolLitres: 10_000, lakeCoolMin: 0.25, // lakes are buffs: cooldowns 0.1% shorter per 10k L of lake water taken in (never under a quarter)
+  // Skills unlock as a river grows (litres; once unlocked, kept), and share one
+  // cooldown: using either restarts it for both, at the length of the one used.
+  surgeUnlock: 600_000, // Surge, for every river alike (1.2M: bots got it 95 s into a 150 s race; the first lake or cloud now brings it)
+  // Skills build up with weight (owner, 2026-11-13): the speed builds over skillBuild seconds for a river of
+  // skillBuildAt litres, longer as it grows, by (size / that size)^1.5 (computed as q * sqrt q: no pow).
+  // The full boost then runs its whole length, and the cooldown starts only once it ends.
+  skillBuild: 1, skillBuildAt: 1_500_000,
+  gougeUnlock: 800_000, // (1.5M: half the field never got it before the first finish)
+  // Comeback experiments (off by default).
+  stormAim: 'pack', // 'pack': storms blow in just ahead of the middle of the field; 'tail': over its back
+  catchUp: 0, // extra trickle share for rivers more than catchUpGap behind the leader
+  catchUpGap: 3000, // metres behind the leader that count as far behind
+  tailUnlock: false, // (no longer used: Surge unlocks at volume only)
   massEase: 0.04, // share of the way a river's momentum moves to its new size each tick
   stallTicks: 20, stallMin: 30, stallNet: 0.35,
   routeHold: 10, // ticks a head keeps to the way out once it takes it
@@ -81,43 +151,117 @@ export const TUNE = {
   // The drop: every river falls for 30 s from high above the island, steering
   // (turn, and faster or slower) to choose where it lands. It lands on the
   // nearest cell of the start contour: every start is at the same elevation.
-  dropTicks: 400, // a fall at the steady rate lasts this long (20 s)...
-  dropAlt: 6000, // metres above the ground at the start
-  diveRate: 0.7, // ...diving falls up to this much faster (about 12 s)...
-  floatRate: 0.35, // ...floating up to this much slower (about 31 s): land early for a head start, or stay up to catch clouds
+  dropTicks: 2400, // a fall at the steady rate lasts this long (120 s; was 1600 = 80 s, owner 2026-11-13: the descent lasts longer)...
+  dropAlt: 6000, // metres above the start line's height at the start
+  // The drop comes in like a comet: it starts this share of a steady glide's
+  // run behind its start spot, so flying straight lands it there on time.
+  cometRun: 1,
+  laneEntry: 1.25, // the descent lane's half-width where comets come in, as a share of the start line's half-span...
+  laneEnd: 1 / 6, // ...and at the line (its middle sixth, about 2.5 km). (A cone, narrow in and wide at the line, was tried and removed, owner 2026-11-09.)
+  // The start line: every course cell this far from the beach by water (the fair
+  // cells' median), so wherever a drop crosses it, the race ahead is the same length.
+  lineTol: 0.004, // share of that distance either side drawn as the line
+  ceilSlope: 1.3, // highest a drop can be: this many metres up per metre still to go to the line
+  floorGap: 60, // lowest: this far over the ground, easing to 0 in the last 1.5 km
+  dropCloudShare: 0.375, // (owner 2026-11-17: the clouds should mean more; at 0.104 in 24 clouds a drop landed with its start volume +-10% and cloud water predicted nothing; now 16 clouds of about 0.2 start volumes each: 20-26 of 72 bot drops land with Surge unlocked, none did before)
+  dropCloudShareOld: 0.104, // (0.156 x 16/24 clouds) descent clouds hold this share of cloudWater (they gave far too much; 0.25 x 10/16 clouds)
+  cloudSpread: 4500, // metres either side of the comet path the first clouds sit; they close in toward the start line
+  diveRate: 1.6,
+  // A bird's dive (owner, 2026-11-18; bs flood-155: height and speed are one store of energy): every metre a dive
+  // drops beyond the steady fall adds diveGain m/s across the ground, up to diveMax; let go and the extra speed bleeds
+  // off by diveBleed a tick, a share diveLift of it coming back as height (the pull-out), under the ceiling.
+  diveGain: 1, diveMax: 100, diveBleed: 0.025, diveLift: 0.6,
+  // A swoop (owner, 2026-11-18: the dive didn't swoop): the dive steepens as it is held (diveSteep of the base dive at
+  // once, the rest over diveSteepTicks), and pulling out levels the drop while the dive's speed lasts (full at
+  // pullFull m/s), so the path curves down and back up instead of kinking. Height won back is under what was dived.
+  diveSteep: 0.6, diveSteepTicks: 30, pullFull: 40,
+  // The dive is a meter, not a skill (owner, 2026-11-18): every drop gets diveMeter metres of dive below its glide,
+  // fixed, never recharged, so diving for a low cloud, for speed or out of a ram's way spends one store. Half the drop.
+  diveMeter: 3000,
+  dropClear: 70, // metres a drop always keeps over the ground (and its trees) until the line: it is drawn 40 m+ across
+  diveSpeed: 0, floatSpeed: 0.3, // diving only loses height, no ground speed (was 0.5: bots dived half the descent and outran players, owner 2026-11-09); // diving glides this much faster, floating this much slower // ...diving falls up to this much faster (about 12 s)...
+  floatRate: 0.35, // (float is gone, owner 2026-11-12: down is Dash now; kept for old tuning notes)
+  // Dash (owner, 2026-11-12, in place of float): down gives a burst across the ground, then recharges.
+  dashBoost: 1, dashTicks: 40, dashCool: 120, // twice the glide for 2 s; ready again 4 s after it ends (owner, 2026-11-18; was 1 s and 5 s)
   // Rain clouds hang in the sky over the summits: fall through one and its
   // water is yours, a bigger start; each can only be taken once.
-  skyClouds: 14,
+  skyClouds: 16, // (24 until 2026-11-17: fewer, bigger clouds, each a goal worth a detour; 12 left 35 s quiet stretches) // rain clouds along the comet path in (16 until the descent grew from 80 s to 120 s: as many per second, same total water) (was 10:
+  // an engaged drop's longest quiet stretch 18 s, worst 29 s; now 13 s, worst 16 s, same total water)...
+  cloudsRandom: true, // anywhere in the lane, any reachable height (owner); off: cloudsOnPath placement
+  cloudsOnPath: true, // ...each at the height a steady fall passes it, so steering to one can reach it
+  slopeClouds: 14, // ...and low rain clouds spread evenly down the slope, caught by flowing under them
   cloudRadius: 500, // metres across the sky...
   cloudDepth: 400, // ...and this far above or below its height
+  cloudDrain: 50, // a drop cloud drains in this many ticks with a river inside, shared equally by all inside
+  cloudLift: 0, // metres a drop cloud rises as it empties (none: clouds stay where you saw them) (lighter, it floats up into slower fallers' way)
+  heavyFall: 0.5, // falling faster per unit of size gained from clouds...
+  // Water cycle: the source pump replaces what a channel loses to evaporation and
+  // seepage (so a river's volume holds), and those losses feed the sky and the ground.
+  evapRate: 0.00015, // litres per tick per square metre of channel surface, into the sky
+  seepRate: 0.0001, // litres per tick per square metre of channel bed, into the ground store
+  stormMinWater: 5_000_000, // the sky builds a storm once it holds this much...
+  stormMaxWater: 5_000_000, // ...carrying at most this much, rained out until it's empty
   cloudWater: [150_000, 450_000],
-  glideSpeed: 140, // m/s sideways while falling (x0.5 slowed, x1.5 hurried)
-  settleTicks: 60, // the last 3 s of a fall glide onto the touchdown spot
-  zoneSlack: 300, // metres a falling drop may stray from the landing ring
-  glideTurn: 0.1, // radians per tick while falling: a full circle in about 3 s
+  slopeCloudAlt: 350, // metres above the ground a low slope cloud hangs
+  glideSpeed: 130, // m/s across the ground while falling (owner 2026-11-14: start further back on the longer island, same 120 s: drops now start about 15 km behind the summits; was 95, before that 82.5, cut 25% from 110 on 2026-11-09) (stick all the way: x1.8, stick let go: x0.4)
+  // Bumps between falling drops: touching (within bumpRadius across and
+  // bumpDepth up or down) and closing, they knock each other off course and
+  // both lose water to spray, the one hit harder (the lighter, or the one rammed) more.
+  bumpRadius: 350, // metres (was 220: rams rarely landed)
+  bumpDepth: 300, // metres of height
+  dropRandom: { back: 0, alt: 0 }, // a 150 m jitter across around each drop's place; back / alt: shares of the run and height
+  dropCalm: 90, // ticks at the start of a descent (the 4.5 s opening shot) when no drop can bump or be bumped
+  // Slipstream: flying within draftLength behind another drop (draftWidth either
+  // side, within bumpDepth of its height) glides draftBoost faster, past the stick's cap.
+  draftLength: 600, draftWidth: 120, draftBoost: 0.2,
+  boostBuild: 0.04, boostFade: 0.08, // dive / float build by this share a tick and fade by this (slipstream: 0.6x both)
+  bumpKnock: 1.4, // knock speed per m/s of closing speed, shared by weight
+  bumpDecay: 0.93, // knock left after each tick (a bump carries them well apart)
+  bumpMin: 30, // (was 40, scaled with the 25% slower glide) m/s of closing speed below which drops just touch: no bump (the 110 m/s glide closes slower)
+  bumpLoss: 0.02, // share of volume lost to a knock as fast as the base glide (head-on at full glide: about 4%)
+  bumpLossMax: 0.08, // most of its volume a drop can lose to one bump
+  bumpCool: 40, // ticks before the same two drops can bump again
+  // Anti-bullying: the drop hit darts away (bumpBurst faster for bumpBurstTicks), the
+  // hitter is checked (bumpRecoil of its glide for bumpRecoilTicks), so a chaser can't pin a drop.
+  bumpBurst: 0.6, bumpBurstTicks: 10, bumpRecoil: 0.5, bumpRecoilTicks: 20,
+  bumpTransfer: 0.85, // (0.7 before rams: a takedown should pay) // share of the loser's spill the winner of a bump soaks up (the rest goes to the sky)
+  ramOnly: true, // drops bump only when one is dashing; dive out of its height to dodge
+  ramTake: 0.15, // share of the loser's water a ram knocks loose; bumpTransfer of it goes to the winner
+  bumpSteal: true, // the side with more momentum into the hit wins it (Brain flood#E122: the winner must gain; dlist#E71: damage by momentum)
+  bumpWinLoss: 0.15, // the winner still spills this share of what the loser does
+  zoneSlack: 2400, // metres a falling drop may stray from the landing rings: wide enough to glide to another mountain's
+  glideTurn: 0.045, // radians per tick while falling (52 deg/s; was 0.08 = 92 deg/s, twice what the drop camera
+  // may turn without sickness, Brain T182: the view lagged 47 deg behind a 1 s turn and the drop swung across the screen)
   startElevation: 0.91, // starts ring each summit cone this far up its peak
   startTolerance: 0.006, // starts within ±0.6% of the peak's height of each other
   fairReach: 0.025, // and within ±2.5% of the same route length to the sea // +- share of the peak
   // Lava: a few flows down from the high ground. Water crossing lava boils off
   // and slows, and the lava it touches cools into a rock ridge.
-  lavaFlows: 0, // off (plan P4): the trailer's red stretch is a rival's water, not lava; 2 brings it back
+  lavaFlows: 2,
   lavaLength: 70,
   steam: 0.006,
   steamFloor: 1.15,
-  lavaSlow: 0.6,
+  lavaSlow: 0.64, // (0.6: a 40% loss, now 36%)
   damHeight: 4,
   // Trees: what a river must be to knock a stand flat, and how tall a stand
   // stands to one that can't.
   treeBreak: 1.3,
   treeHeight: 14, // (no longer a rise: see forestDrag)
-  forestDrag: 0.35, // a small river among trees runs at this share of its speed
+  forestDrag: 0.415, // (0.35: a 65% loss, now 58.5%) // a small river among trees runs at this share of its speed
+  canyonBoost: 1.35, // water confined in a canyon (terrain.fast) runs this much faster: the lane worth steering for
+  treeCost: 0.035, // share of its speed a head of size 1 loses per 100 m ploughed through forest its full width, divided by size
+  // (owner, 2026-11-16: was 0.027 per tick, about 42% of its speed a second, so a fast river fell below treeBreak within
+  // 2 s and was held; per 100 m, a 1 km stand costs a size-1 head about 30%; bs flood-130: forest runs about a third as
+  // fast as a clear channel, which forestDrag keeps for a head too slow to break the trees)
+  // A head breaks trees by force: size x speed / base speed >= treeBreak (a small fast head smashes through, a slow one is held up).
   // The heat front: from heatStart ticks (counted from the start of the drop)
   // a heat wave rolls down the mountain at heatSpeed m/s. It never touches a
   // river: the lakes behind it slowly dry out.
   heatStart: 600 + 20 * 50,
   heatSpeed: 155,
   heatEvery: 60, // every 3 s...
-  heatLake: 40_000, // ...each lake behind the front loses this many litres (inflow still fills it)
+  heatDrop: 0.1, // ...each lake behind the front falls this many metres (a level drop, not litres: a
+  // pond and a deep lake dry at the same rate, as real evaporation does; inflow still fills it)
   // Pulses: a river's water comes down its channel in waves. Every
   // pulseEvery ticks (more for bigger rivers) a pulse leaves the source with
   // the water gathered since the last; it runs down the channel at pulseSpeed
@@ -126,11 +270,12 @@ export const TUNE = {
   // river grows by what reaches its head.
   pulseEvery: [[3_000_000, 20], [8_000_000, 40], [Infinity, 60]], // [below this volume, ticks]
   pulseSpeed: 3,
-  surge: 1.2, // a pulse reaching the head adds up to this many times base speed...
-  surgeShare: 0.03, // ...the full surge once it brings this share of the river's volume...
-  surgeCap: 1.35, // ...up to this many times its usual top speed
-  surgeLift: 1.5, // metres a head running at base speed can carry up a rise (grows with speed squared)...
-  surgeLiftMax: 25, // ...up to this
+  surge: 2.5, // a pulse reaching the head adds up to this many times base speed...
+  surgeShare: 0.015, // ...the full surge once it brings this share of the river's volume...
+  surgeCap: 1.6, // ...up to this many times its usual top speed
+  surgeLift: 3, // metres a head running at base speed can carry up a rise (grows with speed squared)...
+  surgeLiftMax: 40, // ...up to this
+  surgeHop: 20, // metres more a surging head can top, whatever its speed: Surge carries you over a slight hill, Gouge over a real one
   // Storms: one at a time, from stormStart and then stormGap after each has
   // gone, a storm blows in from one side of the island ahead of the pack and
   // sweeps across to the other,
@@ -138,17 +283,26 @@ export const TUNE = {
   // filling every lake it passes over.
   stormStart: 600 + 20 * 40,
   stormGap: 20 * 12,
-  stormRadius: 1300,
+  stormRadius: 2500, // (map pass: a storm you can actually reach)
   stormRain: 9000,
+  stormMax: 3, // storms in the sky at once
   stormLakeRain: 15, // litres per tick per lake cell for a lake under a storm
   stormSpan: 9000, // metres either side of the slope's centre line a storm starts and ends
   stormSpeed: [100, 150], // m/s a storm sweeps across the island...
   stormDrift: [15, 40], // ...while drifting this fast down the slope
   // Contact is a depth tug-of-war: the deeper water siphons the shallower.
-  siphonRate: 0.012,
-  siphonCap: 0.015,
+  // (was 0.012 / 0.015: 12 bot races had 0 knockouts, 2026-11-09; see ADR 0007)
+  siphonRate: 0.04,
+  channelDrain: 0.012, // share of its water a second a head in a rival's live channel loses to the deeper side (docs/collisions.md)
+  headCool: 60, // ticks (3 s) before the same two heads can collide again
+  headKnock: 260, // m/s the shallower head is knocked apart at, fading...
+  headKnockDecay: 0.85, // ...to this share each tick (about 85 m)
+  headKnockDeep: 0.3, // the deeper head is knocked this share as hard
+  siphonCap: 0.05,
   siphonDeadband: 0.05,
-  floor: 0.4, // below this share of the starting volume a river dries up and is out
+  floor: 0.4, // below this share of the starting volume a river dries up and is out...
+  floorPeak: 0.5, // ...or below this share of the most it has held (rivers outgrow a fixed floor fast)
+  knockoutHandoff: true, // a river knocked out hands what's left to the river that drained it (T178)
   contactDepth: 1,
   liveTicks: 300, // a drained river's channel stays live this long, then it's a dry bed
   graceTicks: 100,
@@ -160,6 +314,13 @@ export const TUNE = {
 // Size is the cube root of relative volume, as for real water: eight times the
 // water is twice the size. Newton's method from sqrt, a fixed number of steps,
 // so every machine gets the same bits (no cbrt/pow).
+// Ticks a skill's speed takes to build, for this river (see TUNE.skillBuild).
+export function buildTicks(r) {
+  const q = sizeOf(r.volume) / sizeOf(TUNE.skillBuildAt);
+  return Math.max(1, Math.round(TICK_HZ * TUNE.skillBuild * q * Math.sqrt(q)));
+}
+const easeIn = (u) => u * u * (3 - 2 * u); // smooth start and finish
+
 export function sizeOf(volume) {
   const v = Math.max(1e-9, volume / TUNE.startVolume);
   let x = v > 1 ? Math.sqrt(v) : 1;
@@ -172,15 +333,39 @@ export function lakeGain(lake) {
 }
 
 // The game surface: filled terrain minus every carved channel.
-export function createWorld(terrain, { forest = true } = {}) {
+// Rules a course changes from TUNE (docs/summit-rush.md). Summit Rush seats about 20 rivers on each valley
+// head's ring, so starts sit closer; its landing lane stays the full width of the start line, so the drop picks
+// the valley; and its spawn grace is capped, or 80 rivers would have no contact for a sixth of a two-minute race.
+export const COURSE_RULES = { summit: { spawnGap: 250, graceMax: 140, startElevation: 0.7, dropScale: 0.6, fallRate: 2 } };
+// Summit Rush (docs/summit-rush.md) has no single downhill direction: a peak in the middle, the sea all round.
+export const isSummit = (world) => world.terrain.course === 'summit';
+// Which way is forward at (x, z): down the ski slope's axis, or on the summit, this spot's own way to the sea
+// (down the gradient of the water route's length), falling back to straight out from the peak.
+export function courseDir(world, x, z) {
+  const t = world.terrain;
+  if (!isSummit(world)) return { x: t.axis.x, z: t.axis.y };
+  const n = t.size, k = cellIndex(t, x, z), cx = k % n, cy = (k - cx) / n, tb = world.toBeach;
+  const at = (xx, yy) => { const v = xx >= 0 && yy >= 0 && xx < n && yy < n ? tb[yy * n + xx] : Infinity; return v < 1e8 ? v : tb[k]; };
+  let gx = 0, gz = 0;
+  if (tb[k] < 1e8) for (const s2 of [1, 2]) { gx += at(cx - s2, cy) - at(cx + s2, cy); gz += at(cx, cy - s2) - at(cx, cy + s2); }
+  let l = Math.sqrt(gx * gx + gz * gz);
+  if (l < 1e-6) { gx = x - t.centre.x; gz = z - t.centre.z; l = Math.sqrt(gx * gx + gz * gz) || 1; }
+  return { x: gx / l, z: gz / l };
+}
+export const rule = (world, key) => world.rules?.[key] ?? TUNE[key];
+
+export function createWorld(terrain, { forest = true, lava = true, slide = false } = {}) {
   const n = terrain.size;
   // owner: which river last dug each cell. A river never feels its own channel
   // (it would sit at the bottom of its own trench and stall), only rivals'.
   const { label: lakeOf, lakes } = findLakes(terrain);
   const world = {
     terrain,
+    rules: COURSE_RULES[terrain.course] ?? {},
+    dropScale: COURSE_RULES[terrain.course]?.dropScale,
     dist: distanceToSea(terrain, downhill), // along the fill's downhill tree
-    reach: descentDistance(terrain), // shortest route water can take (HUD, standings, bots)
+    reach: descentDistance(terrain), // shortest route water can take to any sea (spawn fairness, forest lanes)
+    ...(terrain.course === 'summit' ? anySea(terrain) : finishBeach(terrain)), // beach (sea cells that end the race), beachLand, seaNext, toBeach
     lakeOf, lakes,
     lakeCap: Float64Array.from(lakes, (l) => lakeGain(l)), // litres when full
     lakeVol: Float64Array.from(lakes, (l) => lakeGain(l) * TUNE.lakeStart), // litres now
@@ -202,7 +387,9 @@ export function createWorld(terrain, { forest = true } = {}) {
   world.cooled = []; // cells that turned from lava to rock, for presentation
   world.rock = new Float32Array(n * n); // metres of cooled rock on top of the ground
   world.basins = makeBasins(world);
-  makeLava(world);
+  // The Landslide: Training's map, and every solo ski race (owner, 2026-11-16); it replaces the lava where it runs.
+  if (terrain.course === 'slide' || (slide && terrain.along)) world.slide = makeSlide(world);
+  if (lava && !world.slide) makeLava(world);
   if (forest) addForest(world);
   return world;
 }
@@ -331,7 +518,7 @@ export function spawnBand(world) {
   const groups = [], ring = [];
   for (const top of t.summits) {
     const peak = h[top], tx = top % n, ty = (top - tx) / n;
-    const target = peak * TUNE.startElevation;
+    const target = peak * rule(world, 'startElevation'), round = isSummit(world); // the summit's ring goes all the way round
     let tol = peak * TUNE.startTolerance, cells;
     do {
       // The summit's own slopes: everything connected to its top that stays
@@ -341,7 +528,7 @@ export function spawnBand(world) {
       cells = [];
       while (queue.length) {
         const c = queue.pop(), cx = c % n, cy = (c - cx) / n;
-        if (Math.abs(h[c] - target) <= tol && t.filled[c] - h[c] < 0.5 && (cx - tx) * ax + (cy - ty) * ay >= 0) cells.push(c);
+        if (Math.abs(h[c] - target) <= tol && t.filled[c] - h[c] < 0.5 && (round || (cx - tx) * ax + (cy - ty) * ay >= 0) && (!t.mask || t.mask[c])) cells.push(c); // never on the scenery
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const x = cx + dx, y = cy + dy;
           if (x < 8 || y < 8 || x >= n - 8 || y >= n - 8) continue;
@@ -357,13 +544,13 @@ export function spawnBand(world) {
     const reach = world.reach;
     const sorted = cells.map((c) => reach[c]).sort((a, b) => a - b);
     const mid = sorted[sorted.length >> 1];
-    groups.push(cells.filter((c) => Math.abs(reach[c] - mid) <= mid * TUNE.fairReach));
+    groups.push(round ? cells : cells.filter((c) => Math.abs(reach[c] - mid) <= mid * TUNE.fairReach)); // the summit: every ravine is a choice
     ring.push(...cells);
   }
   const fair = groups.flat().sort((a, b) => a - b);
   // ring: the contours, which falling drops glide along; cells: their fair
   // spots, where they touch down; groups: those spots per summit.
-  world.band = { target: h[t.summits[1]] * TUNE.startElevation, cells: fair, wide: fair, groups, ring, top: t.summits[1] };
+  world.band = { target: h[t.summits[1] ?? t.summits[0]] * rule(world, 'startElevation'), cells: fair, wide: fair, groups, ring, top: t.summits[1] ?? t.summits[0] };
   return world.band;
 }
 
@@ -371,7 +558,7 @@ export function spawnBand(world) {
 // index order), split evenly over the three summits. A map that can't seat
 // everyone gets rerolled.
 export function seats(world) {
-  const t = world.terrain, n = t.size, gap2 = TUNE.spawnGap * TUNE.spawnGap;
+  const t = world.terrain, n = t.size, gap2 = rule(world, 'spawnGap') ** 2;
   const per = spawnBand(world).groups.map((cells) => {
     const placed = [];
     for (const c of cells) {
@@ -385,10 +572,10 @@ export function seats(world) {
 
 // The island for a race: from `seed`, the next seed and the next until the
 // summit ring seats every river. Returns the seed used and its fresh world.
-export function rollIsland(seed, rivers, tries = 40, terrainOpts = {}) {
+export function rollIsland(seed, rivers, tries = 40, course, opts = {}) {
   let world;
   for (let i = 0; i < tries; i++, seed = (seed % 1_000_000) + 1) {
-    world = createWorld(generateIsland(seed, terrainOpts), { forest: false });
+    world = createWorld(generateIsland(seed, course ? { course } : {}), { forest: false, ...opts });
     if (seats(world) >= rivers) break;
   }
   return { seed: world.terrain.seed, world: addForest(world) };
@@ -409,11 +596,17 @@ export function spawnPoint(world, id) {
     const p = { x: ((i % n) / (n - 1) - 0.5) * t.worldSize, z: (Math.floor(i / n) / (n - 1) - 0.5) * t.worldSize };
     let gap = Infinity;
     for (const o of others) gap = Math.min(gap, (o.x - p.x) ** 2 + (o.z - p.z) ** 2);
-    if (gap >= TUNE.spawnGap * TUNE.spawnGap) return p;
+    if (gap >= rule(world, 'spawnGap') ** 2) return p;
     if (gap > bestGap) { bestGap = gap; best = p; }
   }
   return best;
 }
+
+// (world.dropScale shortens the descent for one world: the tutorial's is half as long.)
+const cometRun = (world) => TUNE.cometRun * TUNE.glideSpeed * TUNE.dropTicks * DT * (world?.dropScale ?? 1);
+// The height a drop's altitude counts from: the start line's (a comet flies
+// over the scenery behind, so not the ground under it).
+export const skyBase = (world) => spawnBand(world).target;
 
 // opts.drop: start as a falling drop (the game); without it the river starts on
 // the ground at once (tests and tools).
@@ -443,6 +636,10 @@ export function addRiver(world, id, at = spawnPoint(world, id), opts = {}) {
     cut: 0, cutTicks: 0, cutAt: -1, cutLake: -1,
     stuck: false, stuckAt: 0, stuckX: 0, stuckZ: 0, // a head on a lake cutting its way out through a bank
     exitPath: null, exitStep: 0,
+    gougeT: -1, // (unused since Gouge stopped pausing the head: always -1)
+    surgeT: -1, surgeAt: 0, // Surge: ticks into it (wind-up then burst), or -1; tick it's ready again
+    boost: 0, // ticks of Gouge's climb boost left
+    gougeAt: 0, // tick the next gouge is ready
     pulses: [], // { s (metres down the path), i (next path point), amount, flow, every, erode, lakes passed }
     feeds: new Map(), // path index -> litres waiting to leave there with the next pulse
     pulseAt: 0, // tick the next pulse leaves
@@ -464,44 +661,238 @@ export function addRiver(world, id, at = spawnPoint(world, id), opts = {}) {
   if (!river.dropping) {
     pushPathPoint(world, river);
     applyDigs(world);
+  } else if (isSummit(world)) {
+    // Summit Rush: comets come down from straight above the peak, from every side, over the start ring.
+    const t = world.terrain, rng = stream(t.seed, `drop-start:${id}`), band = spawnBand(world), n = t.size;
+    const c = band.ring[Math.floor(rng() * band.ring.length)];
+    const px = ((c % n) / (n - 1) - 0.5) * t.worldSize, pz = (Math.floor(c / n) / (n - 1) - 0.5) * t.worldSize;
+    const ox = px - t.centre.x, oz = pz - t.centre.z, ol = Math.hypot(ox, oz) || 1;
+    river.x = t.centre.x + ox * (0.4 + 0.5 * rng()); river.z = t.centre.z + oz * (0.4 + 0.5 * rng());
+    river.dx = ox / ol; river.dz = oz / ol; // facing out, toward its own side of the mountain
+    river.alt = TUNE.dropAlt * (world.dropScale ?? 1) * (0.9 + 0.2 * rng());
   } else {
     // Start the fall heading down the slope: drops that don't steer fall
     // side by side and keep apart, instead of all closing on one spot.
     river.dx = world.terrain.axis.x; river.dz = world.terrain.axis.y;
+    // A comet: it comes in from behind the mountains, a steady glide's run
+    // back from its start spot, so flying straight brings it down there.
+    // It starts a glide's run straight back from the stretch of the start line
+    // ahead of its spot, so flying straight brings every drop down in the same time.
+    const run = cometRun(world), t = world.terrain, n = t.size, ax = river.dx, az = river.dz;
+    const lat = (x, z) => -x * az + z * ax, v0 = lat(at.x, at.z);
+    let best = -1, bd = Infinity;
+    for (const k of startLine(world).cells) {
+      const kx = ((k % n) / (n - 1) - 0.5) * t.worldSize, kz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize, d = Math.abs(lat(kx, kz) - v0);
+      if (d < bd || (d === bd && k < best)) { bd = d; best = k; }
+    }
+    const bx = best >= 0 ? ((best % n) / (n - 1) - 0.5) * t.worldSize : at.x, bz = best >= 0 ? (Math.floor(best / n) / (n - 1) - 0.5) * t.worldSize : at.z;
+    river.x = bx - ax * run; river.z = bz - az * run;
+    if (TUNE.dropRandom) {
+      // Random starts (owner, 2026-11-09): anywhere across the lane's mouth, a little nearer or
+      // farther back, higher or lower. Seeded by the island and the river, so every machine agrees.
+      const rng = stream(t.seed, `drop-start:${id}`), lane = descentLane(world);
+      const u = (river.x * ax + river.z * az) - run * TUNE.dropRandom.back * (rng() * 2 - 1);
+      const side = lat(river.x, river.z) + 150 * (rng() * 2 - 1); // a jitter around its own place
+      river.x = ax * u - az * side; river.z = az * u + ax * side;
+      river.alt = TUNE.dropAlt * (1 + TUNE.dropRandom.alt * (rng() * 2 - 1));
+    }
   }
   return river;
 }
 
 // While falling: turn, and hurry (+1) or slow (-1) the glide, anywhere over the map.
-function glide(world, r, steer, fwd) {
+// steer turns, fwd hurries (+1) or slows (-1) the fall, g glides faster or slower across the ground.
+function glide(world, r, steer, fwd, g = 0) {
+  if (isSummit(world)) return summitGlide(world, r, steer, fwd, g);
   if (steer) {
-    const a = TUNE.glideTurn * -steer;
+    // A comet keeps coming in: at most 60 degrees off straight down the slope (was 70: held there with no
+    // dive boost it crept in at a third of its speed). Turning further
+    // from downhill eases off from 45 degrees instead of stopping dead at the limit (it read as
+    // the stick doing nothing a quarter of the time); turning back is always full rate.
+    const ax0 = world.terrain.axis.x, az0 = world.terrain.axis.y, cosNow = r.dx * ax0 + r.dz * az0;
+    const a0 = (TUNE.glideTurn * -steer) / Math.max(1, r.size); // heavier turns slower
+    const away = (r.dx + r.dz * a0) * ax0 + (r.dz - r.dx * a0) * az0 < cosNow; // this turn takes it further from downhill
+    const a = a0 * (away ? Math.max(0.15, Math.min(1, (cosNow - 0.5) / (0.707 - 0.5))) : 1);
     const dx = r.dx + r.dz * a, dz = r.dz - r.dx * a;
     r.dx = dx; r.dz = dz;
     normalize(r);
   }
-  const v = TUNE.glideSpeed * (1 + 0.5 * fwd);
-  const p = keepInZone(world, r.x + r.dx * v * DT, r.z + r.dz * v * DT);
-  r.x = p.x;
-  r.z = p.z;
-  // Dive to land sooner (a head start), or float to stay up for the clouds.
-  const rate = (TUNE.dropAlt / TUNE.dropTicks) * (fwd > 0 ? 1 + TUNE.diveRate * fwd : 1 + TUNE.floatRate * fwd);
-  r.alt = Math.max(0, r.alt - rate);
-  r.dropping = r.alt > 0 ? Math.max(1, Math.ceil(r.alt / rate)) : 1; // ticks left at the rate it's falling now
+  clampToCourse(world, r);
+  // Diving trades height for speed (and floating, speed for height), on top of the stick's glide: capped at 2.2x.
+  // On the floor there is no height left to trade: a dive there is no faster.
+  // Dive and float build up and fade (owner, 2026-11-09): about 1.2 s to full, 0.6 s to let go.
+  // Down is Dash (it was float): nothing slows the fall any more.
+  const want = fwd > 0 && !r.onFloor && (r.diveLeft ?? TUNE.diveMeter) > 0 ? fwd : 0;
+  // The dive comes in at once (owner, 2026-11-13: no delay); letting go still eases off over about 0.6 s.
+  r.diveK = want > (r.diveK ?? 0) ? want : (r.diveK ?? 0) + Math.max(-TUNE.boostFade, want - (r.diveK ?? 0));
+  const dive = r.diveK;
+  if (fwd < 0 && !(r.dashT > 0) && world.tick >= (r.dashAt ?? 0)) {
+    r.dashT = TUNE.dashTicks; r.dashAt = world.tick + TUNE.dashCool;
+    world.events.push({ type: 'dash', river: r.idx, tick: world.tick });
+  }
+  const dash = r.dashT > 0 ? 1 + TUNE.dashBoost : 1;
+  if (r.dashT > 0) r.dashT--;
+  const v = (TUNE.glideSpeed * Math.min(2.2, (g > 0 ? 1 + 0.8 * g : 1 + 0.6 * g) * (1 + TUNE.diveSpeed * dive)) + (r.diveV ?? 0)) * dash;
+  // After a bump: the drop that was hit darts away for a moment, the one that hit is checked.
+  const kick = (r.burstT > 0 ? 1 + TUNE.bumpBurst : 1) * (r.recoilT > 0 ? TUNE.bumpRecoil : 1);
+  if (r.burstT > 0) r.burstT--;
+  if (r.recoilT > 0) r.recoilT--;
+  // The slipstream builds while you sit in it (about 2 s to full) and fades over 1 s when you leave.
+  r.draftK = (r.draftK ?? 0) + (r.draft ? Math.min(TUNE.boostBuild * 0.6, 1 - (r.draftK ?? 0)) : -Math.min(TUNE.boostFade * 0.6, r.draftK ?? 0));
+  const vDraft = v * (1 + TUNE.draftBoost * r.draftK) * kick;
+  const heavy = 1 + TUNE.heavyFall * Math.max(0, r.size - 1); // cloud water makes a drop heavier: it falls faster
+  r.glideV = v;
+  const kx = r.kx ?? 0, kz = r.kz ?? 0; // a bump's knock, fading
+  r.kx = kx * TUNE.bumpDecay; r.kz = kz * TUNE.bumpDecay;
+  // It goes exactly where it's flown: no zone, no easing onto a spot. Only the
+  // walls of the course stop it (the scenery beside it is never flown into or landed on).
+  let nx = r.x + (r.dx * vDraft + kx) * DT, nz = r.z + (r.dz * vDraft + kz) * DT;
+  const t = world.terrain, line = startLine(world);
+  const offCourse = (x, z) => t.mask?.[cellIndex(t, x, z)] === 0 && slopeT(world, x, z) > -0.03; // beside the course (behind it is where comets come in)
+  if (offCourse(nx, nz)) {
+    // Against the course wall: slide along it toward the nearest stretch of the line.
+    const n = t.size;
+    let best = -1, bd = Infinity;
+    for (const k of line.cells) { const d2 = (((k % n) / (n - 1) - 0.5) * t.worldSize - r.x) ** 2 + ((Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize - r.z) ** 2; if (d2 < bd || (d2 === bd && k < best)) { bd = d2; best = k; } }
+    if (best >= 0) {
+      const tx = ((best % n) / (n - 1) - 0.5) * t.worldSize - r.x, tz = (Math.floor(best / n) / (n - 1) - 0.5) * t.worldSize - r.z, tl = Math.hypot(tx, tz) || 1;
+      const m = Math.min(tl, v * DT);
+      nx = r.x + (tx / tl) * m; nz = r.z + (tz / tl) * m;
+    } else { nx = r.x; nz = r.z; }
+  }
+  // The descent lane's walls: past one, slide back to it along the line of flight (no pull from inside).
+  {
+    const lane = descentLane(world), ax = t.axis.x, az = t.axis.y;
+    const lat = -nx * az + nz * ax, u = nx * ax + nz * az, half = laneHalf(lane, lane.uLine - u), off = lat - lane.c;
+    if (Math.abs(off) > half) {
+      // Against a wall: keep the move down the lane, drop the part going out through the wall, and
+      // ease back inside by at most 3 m a tick (it used to re-place the drop on the wall: up to 17 m jumps).
+      // A 150 m cushion past the wall fades the outward part of the move to nothing; beyond it,
+      // ease back in by 3 m a tick. (It used to re-place the drop on the wall: jumps up to 17 m.)
+      const lat0 = -r.x * az + r.z * ax, sg = Math.sign(off), over = Math.abs(off) - half, dl = lat - lat0;
+      let l2 = lat;
+      if (dl * sg > 0) l2 = lat0 + dl * Math.max(0, 1 - over / 150);
+      if (Math.abs(l2 - lane.c) > half + 150) l2 -= sg * 3;
+      const uu = Math.max(u, r.x * ax + r.z * az + v * DT * 0.5); // always on down the lane: pinned against a course wall too, it got stuck
+      nx = ax * uu - az * l2; nz = az * uu + ax * l2;
+    }
+  }
+  const moved = Math.hypot(nx - r.x, nz - r.z);
+  r.x = nx; r.z = nz;
+  // Height is for the clouds: dive or float between a floor (just over the
+  // ground) and a ceiling that closes in, so the drop meets the ground right at the line.
+  const d = toLine(world, r.x, r.z), near = Math.min(1, d / 1500);
+  // The ground under it and up to 1.5 s ahead, from the start line's height: the floor rises before
+  // a hill instead of shoving the drop up as the hill passes under it (39% of a weaving fall, up to 13 m a tick).
+  const under = surfaceAt(world, r.x, r.z, r.idx) - skyBase(world);
+  let gnd = -Infinity;
+  for (const ahead of [0, 0.5, 1, 1.5]) gnd = Math.max(gnd, surfaceAt(world, r.x + r.dx * v * ahead, r.z + r.dz * v * ahead, r.idx));
+  gnd -= skyBase(world);
+  const floor = gnd + Math.max(TUNE.dropClear, TUNE.floorGap * near), ceil = Math.max(floor, d * TUNE.ceilSlope + under * (1 - near)); // the ceiling meets the ground under the drop at the line (not the look-ahead: a hill leaving it dropped the ceiling 52 m in a tick)
+  // A glide, not a clock (owner, 2026-11-18: drops hit the ground before the line, clipping): the drop comes down
+  // in step with the ground it covers, aimed at dropClear over the line, so however fast or slow it flies it meets
+  // the line there. A dive goes below that glide, spending the meter, but never below the steepest rise ahead:
+  // from where it pulls out, the glide still clears every hill to the line.
+  const run = Math.max(1, (line.t - slopeT(world, r.x, r.z)) * 2 * t.long * (t.worldSize / 2)), h = r.alt - TUNE.dropClear;
+  const progress = Math.max(0, (r.runPrev ?? run) - run); // flying across the slope brings it no nearer the line: no height for that
+  r.runPrev = run;
+  // The shallowest glide from here that clears the ground all the way to the line, as height per metre: the ground
+  // under it, then points a set distance short of the line (the slope above the line is the steep part), along the
+  // slope and along its heading.
+  const ax = t.axis.x, az = t.axis.y, cosA = Math.max(0.3, r.dx * ax + r.dz * az), base = skyBase(world);
+  let rise = Math.max(0, surfaceAt(world, r.x, r.z, r.idx) - base) / run;
+  for (const k of [6000, 4000, 3000, 2000, 1400, 1000, 700, 450, 250]) {
+    if (k >= run) continue;
+    const sa = run - k, sh = sa / cosA;
+    const gy = Math.max(surfaceAt(world, r.x + ax * sa, r.z + az * sa, r.idx), surfaceAt(world, r.x + r.dx * sh, r.z + r.dz * sh, r.idx)) - base;
+    rise = Math.max(rise, gy / k);
+  }
+  // Pulling out of a dive levels it off while the dive's speed lasts, eased in over about 0.6 s (no snap from down to up).
+  const pullWant = fwd > 0 ? 0 : Math.min(1, (r.diveV ?? 0) / TUNE.pullFull);
+  r.pullK = pullWant > (r.pullK ?? 0) ? Math.min(pullWant, (r.pullK ?? 0) + 0.08) : pullWant;
+  const pull = r.pullK;
+  r.diveHeld = fwd > 0 ? (r.diveHeld ?? 0) + 1 : 0;
+  const glideNom = Math.max(0, Math.min((h * progress) / (run + progress), h - rise * run)); // never glides under that line
+  const glideStep = glideNom * (1 - pull);
+  const diveRoom = Math.max(0, h - glideStep - rise * run);
+  const diveStep = Math.min(diveRoom, r.diveLeft ?? TUNE.diveMeter, (TUNE.dropAlt / (TUNE.dropTicks * (world.dropScale ?? 1))) * TUNE.diveRate * dive * heavy * (TUNE.diveSteep + (1 - TUNE.diveSteep) * 2 * Math.min(1, r.diveHeld / TUNE.diveSteepTicks)));
+  const rate = glideStep + diveStep;
+  // Below the floor, climb to it with a climb speed that builds and fades by 0.6 m a tick, never in one jump.
+  const fallTo = r.alt - rate, need = floor - fallTo;
+  r.climb = need > 0 ? Math.min(need, (r.climb ?? 0) + 0.6, 14) : Math.max(0, (r.climb ?? 0) - 0.6);
+  // The ceiling pulls down at most 6 m a tick faster than the fall (no snaps), except in the last 30 m to the line.
+  const alt0 = r.alt;
+  r.alt = Math.max(Math.min(ceil, fallTo + r.climb), d > 30 ? fallTo - 6 : -Infinity);
+  r.onFloor = r.alt <= floor + 1;
+  // The dive's speed: height dropped beyond the steady fall becomes speed; out of the dive (or on the floor, where
+  // the dive pulls out by itself) it bleeds off, part of it coming back as height.
+  const extra = Math.max(0, alt0 - r.alt - glideStep);
+  r.diveLeft = Math.max(0, (r.diveLeft ?? TUNE.diveMeter) - extra);
+  if (want > 0 && !r.onFloor) r.diveV = Math.min(TUNE.diveMax, (r.diveV ?? 0) + extra * TUNE.diveGain * dive); // only while held: the ease-out after letting go is the pull-out
+  else if (r.diveV > 0) {
+    const lost = r.diveV * TUNE.diveBleed;
+    r.diveV -= lost;
+    if (d > 1500) r.alt = Math.min(ceil, r.alt + lost * TUNE.diveLift * pull);
+  }
+  r.swoop = (r.alt - alt0 + glideNom) * TICK_HZ; // m/s up (+) or down (-) against a plain glide: the camera and the tail follow it
+  const straight = Math.max(0, (line.t - slopeT(world, r.x, r.z)) * 2 * t.long * (t.worldSize / 2)); // flight distance to the line
+  r.dropping = Math.max(1, Math.ceil(straight / (TUNE.glideSpeed * DT))); // ticks to the line at the base glide (the HUD's countdown)
+  // Inside a drop cloud: it drains into every river inside, equally (see dropClouds).
   for (const c of skyClouds(world)) {
-    if (c.taken >= 0 || (c.x - r.x) ** 2 + (c.z - r.z) ** 2 > TUNE.cloudRadius ** 2 || Math.abs(c.alt - r.alt) > TUNE.cloudDepth) continue;
-    c.taken = r.idx;
-    grow(r, c.water);
-    world.events.push({ type: 'cloud', river: r.idx, amount: c.water, cloud: c.id, tick: world.tick });
+    if (c.low || c.water <= 0 || (c.x - r.x) ** 2 + (c.z - r.z) ** 2 > (c.radius ?? TUNE.cloudRadius) ** 2 || Math.abs(c.alt - r.alt) > TUNE.cloudDepth) continue;
+    (c.inside ??= []).push(r);
   }
-  // The last seconds ease the drop onto the fair spot it will touch down on.
-  if (r.dropping <= TUNE.settleTicks) {
-    const t = world.terrain, n = t.size, k = landingSpot(world, r);
-    const kx = ((k % n) / (n - 1) - 0.5) * t.worldSize, kz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
-    r.x += (kx - r.x) / r.dropping;
-    r.z += (kz - r.z) / r.dropping;
+  // Crossing the line, it touches down right where it is (or, never having
+  // found it, after three falls' time: a safety net, not a rule).
+  r.fallT = (r.fallT ?? 0) + 1;
+  if (pastLine(world, r.x, r.z) || r.fallT > 3 * TUNE.dropTicks) land(world, r);
+}
+
+// Summit Rush's fall: straight down over the peak. Steer anywhere over the start ring (never out past it), dive to
+// fall faster, dash for a burst across; touch down on the nearest start cell once the fall reaches the ring's height.
+function summitGlide(world, r, steer, fwd, g) {
+  if (steer) {
+    const a = (TUNE.glideTurn * -steer) / Math.max(1, r.size), dx = r.dx + r.dz * a, dz = r.dz - r.dx * a;
+    r.dx = dx; r.dz = dz; normalize(r);
   }
-  if (r.alt <= 0) land(world, r);
+  const want = fwd > 0 ? fwd : 0;
+  r.diveK = want > (r.diveK ?? 0) ? want : (r.diveK ?? 0) + Math.max(-TUNE.boostFade, want - (r.diveK ?? 0));
+  if (fwd < 0 && !(r.dashT > 0) && world.tick >= (r.dashAt ?? 0)) {
+    r.dashT = TUNE.dashTicks; r.dashAt = world.tick + TUNE.dashCool;
+    world.events.push({ type: 'dash', river: r.idx, tick: world.tick });
+  }
+  const dash = r.dashT > 0 ? 1 + TUNE.dashBoost : 1;
+  if (r.dashT > 0) r.dashT--;
+  const v = TUNE.glideSpeed * (g > 0 ? 1 + 0.8 * g : 1 + 0.6 * g) * dash;
+  const kick = (r.burstT > 0 ? 1 + TUNE.bumpBurst : 1) * (r.recoilT > 0 ? TUNE.bumpRecoil : 1);
+  if (r.burstT > 0) r.burstT--;
+  if (r.recoilT > 0) r.recoilT--;
+  r.glideV = v;
+  const kx = r.kx ?? 0, kz = r.kz ?? 0;
+  r.kx = kx * TUNE.bumpDecay; r.kz = kz * TUNE.bumpDecay;
+  const t = world.terrain, band = spawnBand(world);
+  let nx = r.x + (r.dx * v * kick + kx) * DT, nz = r.z + (r.dz * v * kick + kz) * DT;
+  // The sky over the ring: no further out than the ring's own reach plus a margin.
+  const reach = (world.ringReach ??= band.ring.reduce((m, k) => { const n = t.size; return Math.max(m, Math.hypot(((k % n) / (n - 1) - 0.5) * t.worldSize - t.centre.x, (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize - t.centre.z)); }, 0) + 800);
+  const ox = nx - t.centre.x, oz = nz - t.centre.z, ol = Math.hypot(ox, oz);
+  if (ol > reach) { nx = t.centre.x + (ox / ol) * reach; nz = t.centre.z + (oz / ol) * reach; }
+  r.x = nx; r.z = nz;
+  const heavy = 1 + TUNE.heavyFall * Math.max(0, r.size - 1);
+  const steady = (TUNE.dropAlt / TUNE.dropTicks) * (rule(world, 'fallRate') ?? 1), rate = steady * (1 + TUNE.diveRate * r.diveK) * heavy;
+  const under = Math.max(0, surfaceAt(world, r.x, r.z, r.idx) - band.target);
+  r.alt = Math.max(under + 30, r.alt - rate);
+  r.dropping = Math.max(1, Math.ceil((r.alt - under) / steady));
+  for (const c of skyClouds(world)) {
+    if (c.low || c.water <= 0 || (c.x - r.x) ** 2 + (c.z - r.z) ** 2 > (c.radius ?? TUNE.cloudRadius) ** 2 || Math.abs(c.alt - r.alt) > TUNE.cloudDepth) continue;
+    (c.inside ??= []).push(r);
+  }
+  r.fallT = (r.fallT ?? 0) + 1;
+  if (r.alt <= under + 30 + 1e-6 || r.fallT > 3 * TUNE.dropTicks) {
+    // Down on the ring: the nearest start cell to where it fell.
+    const k = landingCell(world, r.x, r.z), n = t.size;
+    r.x = ((k % n) / (n - 1) - 0.5) * t.worldSize; r.z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
+    land(world, r);
+  }
 }
 
 // The rain clouds over the summits, seeded so every machine has the same sky:
@@ -509,30 +900,133 @@ function glide(world, r, steer, fwd) {
 export function skyClouds(world) {
   if (world.clouds) return world.clouds;
   const t = world.terrain, n = t.size, rng = stream(t.seed, 'sky-clouds'), ring = spawnBand(world).ring;
+  if (isSummit(world)) {
+    // Over the peak: clouds scattered round the sky above the ring, at every height the fall passes through.
+    world.clouds = Array.from({ length: Math.round(TUNE.skyClouds / 2) }, (_, id) => {
+      const k = ring[Math.floor(rng() * ring.length)], f = 0.3 + 0.9 * rng(), p = (id + rng()) / Math.round(TUNE.skyClouds / 2);
+      const x = ((k % n) / (n - 1) - 0.5) * t.worldSize, z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
+      return { id, x: t.centre.x + (x - t.centre.x) * f, z: t.centre.z + (z - t.centre.z) * f, alt: TUNE.dropAlt * (world.dropScale ?? 1) * (1 - p) * 0.9 + 150,
+        water: (TUNE.cloudWater[0] + rng() * (TUNE.cloudWater[1] - TUNE.cloudWater[0])) * TUNE.dropCloudShare, taken: -1 };
+    });
+    for (const c of world.clouds) { c.water0 = c.water; c.radius = TUNE.cloudRadius * Math.cbrt(c.water / (TUNE.cloudWater[1] * TUNE.dropCloudShare)) * 1.2; }
+    return world.clouds;
+  }
+  // Along the comet path in: each cloud sits where a steady fall passes at
+  // its height, spread wide early on and closing in toward the middle of the
+  // start line near the end, packed closer there, so the drops converge and bump.
+  const fair = spawnBand(world).cells, ax = t.axis.x, az = t.axis.y, run = cometRun(world);
+  const sx = fair.reduce((a, k) => a + ((k % n) / (n - 1) - 0.5) * t.worldSize, 0) / fair.length;
+  const sz = fair.reduce((a, k) => a + (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize, 0) / fair.length;
   world.clouds = Array.from({ length: TUNE.skyClouds }, (_, id) => {
-    const k = ring[Math.floor(rng() * ring.length)], d = 600 + rng() * 2600, a = rng() * 2 - 1, b = rng() * 2 - 1, l = Math.sqrt(a * a + b * b) || 1;
+    // The first two come early (within about the first 10 s) and near the lanes the drops fly in on,
+    // so the descent opens with a choice instead of empty sky (Brain: time to first event, not median gap).
+    const early = id < 2 && !TUNE.cloudsRandom;
+    // Random clouds (owner, 2026-11-09): anywhere along the run and across the lane, at any reachable height.
+    // Along the run each cloud keeps to its own stretch (random inside it): fully random, the longest empty
+    // stretch of a 120 s descent averaged 20 s and reached 28 s; across the lane and in height they stay random.
+    const p = TUNE.cloudsRandom ? 0.04 + 0.92 * (id + rng()) / TUNE.skyClouds : early ? 0.05 + 0.05 * id + 0.02 * rng() : 0.12 + 0.8 * Math.pow((id - 2 + 0.3 + 0.4 * rng()) / (TUNE.skyClouds - 2), 0.6); // then denser toward the line
+    const lane = descentLane(world);
+    const side = TUNE.cloudsRandom ? lane.c - (-sx * az + sz * ax) + (rng() * 2 - 1) * laneHalf(lane, run * (1 - p)) * 0.95 : early ? (id ? 1 : -1) * (600 + rng() * 1200) : (rng() * 2 - 1) * (TUNE.cloudSpread * Math.pow(1 - p, 0.8) + 250);
+    const back = run * (1 - p);
     return {
       id,
-      x: ((k % n) / (n - 1) - 0.5) * t.worldSize + (a / l) * d,
-      z: (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize + (b / l) * d,
-      alt: 900 + rng() * (TUNE.dropAlt - 1800),
-      water: TUNE.cloudWater[0] + rng() * (TUNE.cloudWater[1] - TUNE.cloudWater[0]),
+      x: sx - ax * back - az * side,
+      z: sz - az * back + ax * side,
+      alt: TUNE.cloudsRandom ? TUNE.dropAlt * (1 - p) * (0.25 + 0.7 * rng()) + 150 : // at or under a steady fall: with float gone, nobody can stay up for a higher one
+      early || TUNE.cloudsOnPath ? TUNE.dropAlt * (1 - p) * (0.85 + 0.1 * rng()) : Math.max(150, back * (0.3 + 0.9 * rng())), // on the steady path (TUNE.cloudsOnPath: all of them), else anywhere a drop can reach
+      water: (TUNE.cloudWater[0] + rng() * (TUNE.cloudWater[1] - TUNE.cloudWater[0])) * TUNE.dropCloudShare,
       taken: -1,
     };
   });
+  // Drop clouds are reservoirs: their size follows their water, and they drain as rivers pass through.
+  for (const c of world.clouds) { c.water0 = c.water; c.radius = TUNE.cloudRadius * Math.cbrt(c.water / (TUNE.cloudWater[1] * TUNE.dropCloudShare)) * 1.2; } // (size as before: less water, same cloud)
+  // Low clouds down the slope, one per band of distance to the sea from the
+  // start ring to the coast, so there is water to chase the whole way down,
+  // not only in the sky at the start. Caught by a head flowing under one.
+  const low = stream(t.seed, 'slope-clouds'), top = Math.max(...ring.map((k) => world.toBeach[k]));
+  const picked = [];
+  for (let i = 0; i < TUNE.slopeClouds; i++) {
+    const want = top * (1 - (i + 0.5) / TUNE.slopeClouds);
+    let best = -1, bestErr = Infinity;
+    for (let tries = 0; tries < 400; tries++) {
+      const k = Math.floor(low() * n * n);
+      if (world.lakeOf[k] >= 0 || t.filled[k] <= SEA_LEVEL + 5 || world.lava?.[k] || !(world.toBeach[k] > 0 && world.toBeach[k] < 1e8)) continue;
+      const kx = ((k % n) / (n - 1) - 0.5) * t.worldSize, kz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
+      if (picked.some((p) => (p.x - kx) ** 2 + (p.z - kz) ** 2 < 2500 ** 2)) continue;
+      const err = Math.abs(world.toBeach[k] - want);
+      if (err < bestErr) { bestErr = err; best = k; }
+    }
+    if (best < 0) continue;
+    const c = {
+      id: world.clouds.length, low: true,
+      x: ((best % n) / (n - 1) - 0.5) * t.worldSize, z: (Math.floor(best / n) / (n - 1) - 0.5) * t.worldSize,
+      alt: TUNE.slopeCloudAlt,
+      water: TUNE.cloudWater[0] + low() * (TUNE.cloudWater[1] - TUNE.cloudWater[0]),
+      taken: -1,
+    };
+    picked.push(c);
+    world.clouds.push(c);
+  }
   return world.clouds;
 }
 
 // A falling drop stays over the landing ring: never more than zoneSlack from
 // the summit contour, so it can glide all the way round but never out to a
 // coast, and touches down on the fair spot nearest where it is.
-export function keepInZone(world, x, z) {
+export function keepInZone(world, x, z, slack = TUNE.zoneSlack) {
   if (!world.ringZone) world.ringZone = new Set(spawnBand(world).ring);
   const t = world.terrain, n = t.size, k = landingCell(world, x, z, world.ringZone);
   const cx = ((k % n) / (n - 1) - 0.5) * t.worldSize, cz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
   const dx = x - cx, dz = z - cz, d = Math.sqrt(dx * dx + dz * dz);
-  if (d <= TUNE.zoneSlack) return { x, z };
-  return { x: cx + (dx * TUNE.zoneSlack) / d, z: cz + (dz * TUNE.zoneSlack) / d };
+  if (d <= slack) return { x, z };
+  return { x: cx + (dx * slack) / d, z: cz + (dz * slack) / d };
+}
+
+// The start line: course cells whose water route to the beach is the fair
+// cells' median (Brain flood#E14: a fixed tolerance, not one that widens to fit).
+export function startLine(world) {
+  if (world.line) return world.line;
+  if (isSummit(world)) {
+    const ring = spawnBand(world).ring, reach = ring.map((k) => world.toBeach[k]).filter((v) => v < 1e8).sort((a, b) => a - b);
+    world.line = { L: reach[reach.length - 1] ?? 0, cells: ring, set: new Set(ring), t: 0 };
+    return world.line;
+  }
+  const t = world.terrain, fair = spawnBand(world).cells, reach = fair.map((k) => world.toBeach[k]).sort((a, b) => a - b);
+  const L = reach[reach.length >> 1], tol = L * TUNE.lineTol, cells = [];
+  for (let k = 0; k < t.size * t.size; k++) if (t.mask?.[k] !== 0 && t.filled[k] > SEA_LEVEL && Math.abs(world.toBeach[k] - L) <= tol) cells.push(k);
+  const n = t.size, ts = cells.map((k) => slopeT(world, ((k % n) / (n - 1) - 0.5) * t.worldSize, (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize)).sort((a, b) => a - b);
+  world.line = { L, cells, set: new Set(cells), t: ts[ts.length >> 1] ?? 0.15 };
+  return world.line;
+}
+// The descent lane: a triangle in the sky, the full width of the start line
+// where the comets come in, narrowing to its middle third at the line, so the
+// drops are brought together near the end (owner, 2026-11-06). Its walls only
+// stop a drop pushing into them: it slides along them, nothing pulls it in.
+export function descentLane(world) {
+  if (isSummit(world)) return null; // the summit's drops come straight down: no lane
+  if (world.lane) return world.lane;
+  const t = world.terrain, n = t.size, ax = t.axis.x, az = t.axis.y, line = startLine(world);
+  const lats = line.cells.map((k) => { const x = ((k % n) / (n - 1) - 0.5) * t.worldSize, z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize; return -x * az + z * ax; }).sort((a, b) => a - b);
+  const lo = lats[Math.floor(lats.length * 0.02)], hi = lats[Math.floor(lats.length * 0.98)];
+  world.lane = { c: (lo + hi) / 2, entry: ((hi - lo) / 2) * TUNE.laneEntry, end: ((hi - lo) / 2) * rule(world, 'laneEnd'), run: cometRun(world), uLine: (line.t * 2 * t.long - t.long + t.shift) * (t.worldSize / 2) };
+  return world.lane;
+}
+// The lane's half-width with `d` metres of flight still to go to the line.
+export const laneHalf = (lane, d) => lane.end + (lane.entry - lane.end) * Math.min(1, Math.max(0, d) / lane.run);
+
+// Is (x, z) on or past the start line, on the course?
+export function pastLine(world, x, z) {
+  if (isSummit(world)) return false; // the summit's drops land by height, not by crossing a line
+  const t = world.terrain, k = cellIndex(t, x, z);
+  const line = startLine(world);
+  return t.mask?.[k] !== 0 && t.filled[k] > SEA_LEVEL && world.toBeach[k] <= line.L * (1 + TUNE.lineTol); // anywhere on the drawn line counts
+}
+// Metres still to go to the start line: by water on the course, along the slope elsewhere.
+export function toLine(world, x, z) {
+  if (isSummit(world)) return 0;
+  const t = world.terrain, k = cellIndex(t, x, z), line = startLine(world);
+  if (t.mask?.[k] !== 0 && t.filled[k] > SEA_LEVEL && world.toBeach[k] < 1e8) return Math.max(0, world.toBeach[k] - line.L);
+  return Math.max(0, (line.t - slopeT(world, x, z)) * 2 * t.long * (t.worldSize / 2));
 }
 
 export function dropZone(world) {
@@ -574,35 +1068,28 @@ export function landingCell(world, x, z, zone = dropZone(world)) {
 // spawnGap), claimed as the last seconds of the fall begin and kept, so two
 // drops never land on one spot and start the race already fighting. In the
 // order rivers move (sorted ids), so every machine agrees.
-function landingSpot(world, r) {
-  if (r.claim >= 0) return r.claim;
-  const t = world.terrain, n = t.size, gap2 = TUNE.spawnGap * TUNE.spawnGap;
-  const pos = (k) => [((k % n) / (n - 1) - 0.5) * t.worldSize, (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize];
-  const taken = world.rivers.filter((o) => o !== r && (o.claim >= 0 || !o.dropping)).map((o) => (o.claim >= 0 && o.dropping ? pos(o.claim) : [o.x, o.z]));
-  const free = (k) => { const [x, z] = pos(k); return taken.every(([ox, oz]) => (ox - x) ** 2 + (oz - z) ** 2 >= gap2); };
-  let best = -1, bd = Infinity;
-  for (const k of dropZone(world)) {
-    if (!free(k)) continue;
-    const [x, z] = pos(k), d = (x - r.x) ** 2 + (z - r.z) ** 2;
-    if (d < bd || (d === bd && k < best)) { bd = d; best = k; }
+
+// Holds a heading within 60 degrees of straight down the course.
+function clampToCourse(world, r) {
+  const f = courseDir(world, r.x, r.z), ax = f.x, az = f.z, MAXC = 0.5; // cos 60
+  if (r.dx * ax + r.dz * az < MAXC) {
+    const side = r.dx * az - r.dz * ax < 0 ? -1 : 1, sn = Math.sqrt(1 - MAXC * MAXC);
+    r.dx = ax * MAXC + az * sn * side; r.dz = az * MAXC - ax * sn * side;
   }
-  r.claim = best >= 0 ? best : landingCell(world, r.x, r.z);
-  return r.claim;
 }
 
 function land(world, r) {
-  const t = world.terrain, n = t.size;
-  const k = landingSpot(world, r);
-  r.x = ((k % n) / (n - 1) - 0.5) * t.worldSize;
-  r.z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
+  // Where it is: the line was crossed here (no snapping to a spot).
   r.dropping = 0;
   r.alt = 0;
-  const g = gradient(world, r.x, r.z, r.idx);
-  const len = Math.sqrt(g.x * g.x + g.z * g.z);
-  if (len > 1e-9) { r.dx = -g.x / len; r.dz = -g.z / len; }
+  // It lands heading the way it flew, held within 60 degrees of straight down the course (owner,
+  // 2026-11-14: taking the local steepest slope here turned rivers 90 degrees sideways on a summit's
+  // flank after a straight descent). The landing cut puts the camera behind this heading.
+  clampToCourse(world, r);
   r.born = world.tick;
   r.low = Infinity;
-  r.speed = TUNE.minSpeed;
+  // It hits the ground still moving: the glide carries into the river (then fades to what the ground allows).
+  r.speed = Math.max(TUNE.minSpeed, (r.glideV ?? 0) * TUNE.landCarry);
   pushPathPoint(world, r);
   world.events.push({ type: 'land', river: r.idx, tick: world.tick });
 }
@@ -622,12 +1109,58 @@ function normalize(r) {
   if (len > 1e-9) { r.dx /= len; r.dz /= len; }
 }
 
-// Inputs: Map<id, steer> with steer -1 | 0 | 1, or Map<id, { s, f }> where f
-// (-1 | 0 | 1) slows or hurries a falling drop.
+// Inputs: Map<id, steer> with steer -1 | 0 | 1, or Map<id, { s, f, k }> where f
+// (-1 | 0 | 1) slows or hurries a falling drop and k (0 | 1) is the skill button.
 function readInput(v) {
-  if (v && typeof v === 'object') return { s: clampUnit(v.s), f: clampUnit(v.f) };
-  return { s: clampUnit(v), f: 0 };
+  if (v && typeof v === 'object') return { s: clampUnit(v.s), f: clampUnit(v.f), g: clampUnit(v.g), k: v.k ? 1 : 0, u: v.u ? 1 : 0 };
+  return { s: clampUnit(v), f: 0, g: 0, k: 0, u: 0 };
 }
+
+// ---- Gouge. Two gates, read alike by the sim, the HUD and the bots: ready
+// (recharged, enough water, free to act) and a target (ground ahead to cut).
+// The cooldown and the cost are taken only once both pass.
+export const gougeCost = (r) => Math.max(TUNE.gougeMinCost, r.volume * TUNE.gougeShare * (TUNE.gougeSizeCost ? Math.max(1, r.size) : 1));
+
+export function gougeReady(world, r) {
+  return isRacing(r) && !!r.gougeOn && !r.dropping && r.pooled < 0 && r.gougeT < 0 && !(r.boost > 0) && world.tick >= r.gougeAt &&
+    r.volume - gougeCost(r) >= TUNE.gougeKeep * TUNE.startVolume;
+}
+
+// Cells the blow would cut along the current heading: [cell, new rock] pairs.
+// A rise worth a bot's press: ground along its heading, within gougeLook
+// cells, that stands above what it can climb now but within the boost's lift.
+export function gougeTarget(world, r) {
+  const t = world.terrain, ceiling = r.low + TUNE.climb + liftOf(r);
+  let top = -Infinity;
+  for (let i = 1; i <= TUNE.gougeLook; i++) top = Math.max(top, surfaceAt(world, r.x + r.dx * t.cell * i, r.z + r.dz * t.cell * i, r.idx));
+  return top > ceiling + TUNE.gougeRise && top < ceiling + TUNE.gougeLift * r.size;
+}
+
+export const gougeUsable = (world, r) => gougeReady(world, r) && gougeTarget(world, r);
+
+// Gouge never stops the head: the momentum it has is kept and the boost adds
+// to it, speed and size both, for gougeBoost ticks (owner, 2026-11-03).
+function startGouge(world, r, free = false) {
+  const cost = free ? 0 : gougeCost(r);
+  grow(r, -cost);
+  // Every gouge also deepens the river's whole channel by 5%, applied with the digs (phase 4), so the
+  // order rivers move in can't change what the others feel this tick.
+  (world.deepen ??= []).push(r);
+  const cool = coolOf(r, TUNE.gougeCool), build = buildTicks(r);
+  // The speed builds over `build` ticks, then the full boost runs; the cooldown starts after both.
+  r.boost = build + TUNE.gougeBoost; r.boostLen = r.boost; r.boostBuild = build; r.boostFrom = r.speed;
+  if (!free) { r.gougeAt = r.surgeAt = world.tick + r.boost + cool; r.coolLen = cool; } // one cooldown for both skills (a free one leaves it)
+  r.boostSpeed = Math.max(TUNE.gougeFloor, r.speed + TUNE.baseSpeed * TUNE.gougeAdd * Math.max(1, r.mass ?? 1));
+  r.size = sizeOf(r.volume) + TUNE.gougeGrow; // the extra height comes at once: only the speed builds
+  r.depth = depthOf(r);
+  // A fresh start from here: no route, exit, cut or stall held over from before.
+  r.route = null; r.exit = -1; r.exitPath = null; r.stuck = false; r.filling = false;
+  r.cut = 0; r.cutTicks = 0; r.cutAt = -1; r.cutLake = -1;
+  r.netAt = r.stuckAt = world.tick; r.netX = r.stuckX = r.x; r.netZ = r.stuckZ = r.z; r.netT = r.travelled;
+  world.events.push({ type: 'gouge-wind', river: r.idx, cost, tick: world.tick });
+  world.events.push({ type: 'gouge', river: r.idx, x: r.x, z: r.z, dx: r.dx, dz: r.dz, free, tick: world.tick });
+}
+
 const clampUnit = (v) => Math.max(-1, Math.min(1, v | 0));
 
 // One authoritative tick. Phases, so the result never depends on the order
@@ -637,10 +1170,19 @@ const clampUnit = (v) => Math.max(-1, Math.min(1, v | 0));
 // 3. water moves between rivers and lakes;
 // 4. channel digs and erosion are applied, in id order.
 export function step(world, inputs) {
+  if (TUNE.catchUp || TUNE.tailUnlock) {
+    let lead = Infinity;
+    for (const r of world.rivers) if (isRacing(r) && !r.dropping) lead = Math.min(lead, world.toBeach[cellIndex(world.terrain, r.x, r.z)]);
+    world.leadReach = lead;
+  }
   for (const r of world.rivers) {
     if (!isRacing(r)) continue;
     moveRiver(world, r, readInput(inputs?.get(r.id)));
   }
+  if (world.slide) slideStep(world);
+  dropBumps(world);
+  dropClouds(world);
+  waterCycle(world);
   resolveContacts(world);
   weather(world);
   hydrology(world);
@@ -654,17 +1196,50 @@ export function step(world, inputs) {
 // (downhill along the heading is fast, across a slope slow); water can't go
 // uphill, so a heading into a rise slides along the contour if it can, or the
 // water ponds a little and then waits for the player to turn.
-function moveRiver(world, r, { s: steer, f: fwd }) {
-  if (r.dropping) return glide(world, r, steer, fwd);
-  if (steer) {
+export const surgeReady = (world, r) => TUNE.surgeOn && !!r.surgeOn && isRacing(r) && !r.dropping && r.pooled < 0 && r.gougeT < 0 && !(r.surgeT >= 0)
+  && world.tick >= (r.surgeAt ?? 0) && r.volume - Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeShare) >= TUNE.gougeKeep * TUNE.startVolume;
+function moveRiver(world, r, { s: steer, f: fwd, g: glideIn = 0, k: skill, u: surge }) {
+  // The opening shot (owner): nobody steers, players or bots; everyone glides straight at full throttle.
+  if (r.dropping) return calm(r) ? glide(world, r, 0, 0, 1) : glide(world, r, steer, fwd, glideIn);
+  // The turn eases in toward the stick and out again after it lets go (r.turnIn: -1..1, a float that
+  // every client computes the same way), so a press swings the head over a few ticks, not at once.
+  r.turnIn = (r.turnIn ?? 0) + (steer - (r.turnIn ?? 0)) * TUNE.turnEase;
+  if (Math.abs(r.turnIn) > 1e-3) {
     // Turn by adding a sideways component, then renormalising (angle = atan(a)).
     // A bigger river answers the stick as well as a small one: more water is
     // more control, not less. Left of heading (dx, dz) is (dz, -dx).
-    const a = TUNE.turnStep * -steer;
+    const a = TUNE.turnStep * -r.turnIn;
     const dx = r.dx + r.dz * a, dz = r.dz - r.dx * a;
     r.dx = dx; r.dz = dz;
     normalize(r);
   }
+  // Skills unlock as the river grows, and stay unlocked.
+  // Surge unlocks at volume only, the same threshold for every river (owner, 2026-11-16: the tail unlock, Surge for any
+  // river 3 km behind the leader, gave bots Surge before a player who landed first and led).
+  if (!r.surgeOn && r.volume >= TUNE.surgeUnlock) { r.surgeOn = true; world.events.push({ type: 'unlock', skill: 'surge', river: r.idx, why: 'size', tick: world.tick }); }
+  if (!r.gougeOn && r.volume >= TUNE.gougeUnlock) { r.gougeOn = true; world.events.push({ type: 'unlock', skill: 'gouge', river: r.idx, tick: world.tick }); }
+  // A player's Gouge fires whenever it is ready; bots press it only facing a
+  // rise the boost can carry them over (see bot.js).
+  if (skill && gougeReady(world, r)) startGouge(world, r);
+  if (r.boost > 0 && --r.boost === 0) r.size = sizeOf(r.volume); // the boost's extra size goes with it
+  if (surge && surgeReady(world, r)) {
+    const cost = Math.max(TUNE.gougeMinCost, r.volume * TUNE.surgeShare);
+    // Like Gouge, it never stops the head: the speed it has is kept and Surge adds to it.
+    grow(r, -cost); r.surgeT = 0; const cool = coolOf(r, TUNE.surgeCool), build = buildTicks(r);
+    r.surgeBuild = build; r.surgeFrom = r.speed; r.surgeLen = build + TUNE.surgeTicks;
+    r.surgeAt = r.gougeAt = world.tick + r.surgeLen + cool; r.coolLen = cool; // the cooldown starts when the surge ends
+    r.surgeSpeed = Math.max(TUNE.surgeFloor, r.speed + TUNE.baseSpeed * TUNE.surgeAdd * Math.max(1, r.mass ?? 1));
+    world.events.push({ type: 'surge-wind', river: r.idx, cost, tick: world.tick });
+    world.events.push({ type: 'surge', river: r.idx, tick: world.tick });
+  }
+  if (r.surgeT >= 0 && ++r.surgeT > (r.surgeLen ?? TUNE.surgeTicks)) r.surgeT = -1;
+  // In the sea off the wrong coast: only the one beach ends the race, so the
+  // current carries the river along the coast to it (no steering out at sea).
+  const kSea = cellIndex(world.terrain, r.x, r.z);
+  if (world.terrain.filled[kSea] <= SEA_LEVEL && !world.beach[kSea]) return seaCurrent(world, r, kSea);
+  // Riding the current, a shore cell barely above the sea is still the sea: carry on from the last
+  // sea cell (clipping one 0.23 m up, a river flowed back and forth there for good).
+  if (r.offCourse && r.seaCell >= 0 && world.terrain.filled[kSea] <= SEA_LEVEL + 2 && !world.beach[kSea] && world.lakeOf[kSea] < 0) return seaCurrent(world, r, r.seaCell);
   if (r.pooled >= 0) {
     // Pooled in a lake below full: the water rises; the head waits.
     r.pooledTicks++;
@@ -733,7 +1308,11 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
   // below the lake, it goes where it's aimed (the slope doesn't turn it back).
   if (r.cutLake >= 0 && (onLake || here < lakeLevel(world, r.cutLake) - 1)) r.cutLake = -1;
   let mx = r.dx, mz = r.dz;
-  if (r.route !== null) {
+  // Under a skill the water goes exactly where it's aimed: no fall-line bend,
+  // no route round a rise (it presses through and erodes it instead, below).
+  const skilled = (r.boost > 0 || r.surgeT >= 0) && !onLake;
+  if (skilled) { r.route = null; r.stuck = false; }
+  if (skilled) { /* straight on the heading */ } else if (r.route !== null) {
     const d = routeDir();
     if (d) { mx = d.x; mz = d.z; } else r.route = null;
   } else if (!onLake && r.cutLake < 0 && gl >= TUNE.flatSlope) {
@@ -742,7 +1321,7 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
     // Aimed uphill, a rise the head stands taller than is no obstacle while the
     // water still has the speed to run up it: it goes where it's aimed. A rise
     // above the head, or running out of speed, drops the uphill part.
-    const over = up < 0 && (-up * gl * TUNE.headLook > liftOf(r) || r.speed < TUNE.climbSpeed);
+    const over = up < 0 && (-up * gl * TUNE.headLook > liftOf(r) || (r.speed < TUNE.climbSpeed && !(r.boost > 0)));
     let bx = mx, bz = mz;
     if (over) { bx -= up * fx; bz -= up * fz; } // drop the uphill part
     if (up >= 0 || over) {
@@ -763,12 +1342,29 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
   // Forest is rough ground (Manning's n for a wooded floodplain runs 3-4x
   // pasture's): a river too small to knock the trees down is slowed right
   // down among them, but never walled in; a big one flattens them.
-  const drag = world.trees?.[cHere] && r.size < TUNE.treeBreak ? TUNE.forestDrag : 1;
-  const target = (level ? Math.max(TUNE.baseSpeed * mass, Math.min(TUNE.maxSpeed * mass, r.speed * TUNE.levelGlide))
-    : Math.max(TUNE.minSpeed, Math.min(TUNE.maxSpeed * mass, (TUNE.baseSpeed + TUNE.slopeSpeed * along) * mass))) * drag;
+  const drag = (world.trees?.[cHere] && !breaksTrees(r) ? TUNE.forestDrag : 1) * (tt.fast?.[cHere] && !onLake ? TUNE.canyonBoost : 1);
+  const glideKeep = 1 - (1 - TUNE.levelGlide) / Math.max(1, r.size); // more water, more momentum: twice the size fades half as fast
+  const target = (level ? Math.max(TUNE.baseSpeed * mass, Math.min(TUNE.maxSpeed * mass, r.speed * glideKeep))
+    : Math.max(TUNE.minSpeed, Math.min(TUNE.maxSpeed * mass, (TUNE.baseSpeed + (along >= 0 ? TUNE.satSpeed * (1 - Math.exp(-along / TUNE.satSlope)) : TUNE.slopeSpeed * along)) * mass))) * drag;
   // Momentum: more water surges up to speed just as fast, but holds it
   // longer, slowing down only slowly.
-  r.speed += (target - r.speed) * (target > r.speed ? TUNE.speedEase : TUNE.speedEase / r.size);
+  r.speed += (target - r.speed) * (target > r.speed ? TUNE.speedEase : TUNE.slowEase / r.size);
+  // Climbing always costs speed, boosted or surging too (owner: going over higher ground should slow it).
+  if (!onLake && along < 0) {
+    const keep = 1 - (TUNE.climbDrag * Math.min(1, -along / 0.05)) / Math.max(1, r.size) ** 1.5; // more water pushes further up
+    r.speed *= keep;
+    if (r.boostSpeed) r.boostSpeed = Math.max(TUNE.gougeFloor, r.boostSpeed * keep); // a skill's floor holds on a climb
+    if (r.surgeSpeed) r.surgeSpeed = Math.max(TUNE.surgeFloor, r.surgeSpeed * keep);
+  }
+  // Boosted: the speed it had plus the boost (less what climbs cost), built up over the build ticks.
+  if (r.boost > 0) {
+    const u = r.boostBuild ? Math.min(1, (r.boostLen - r.boost + 1) / r.boostBuild) : 1;
+    r.speed = Math.max(r.speed, r.boostFrom + (r.boostSpeed - r.boostFrom) * easeIn(u));
+  }
+  if (r.surgeT >= 0) {
+    const u = r.surgeBuild ? Math.min(1, (r.surgeT + 1) / r.surgeBuild) : 1;
+    r.speed = Math.max(r.speed, r.surgeFrom + (r.surgeSpeed - r.surgeFrom) * easeIn(u));
+  }
   r.depth = depthOf(r);
 
   // More water stands taller at the head: rises that would stop a small river
@@ -867,6 +1463,25 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
     const d = routeDir();
     if (d) { mx = d.x; mz = d.z; nx = r.x + mx * v * DT; nz = r.z + mz * v * DT; }
   }
+  // A head bump's knock, fading: it moves the head only where the water could go anyway.
+  if (r.kx || r.kz) {
+    const kx = r.kx ?? 0, kz = r.kz ?? 0, tx = nx + kx * DT, tz = nz + kz * DT;
+    r.kx = Math.abs(kx) < 1 ? 0 : kx * TUNE.headKnockDecay; r.kz = Math.abs(kz) < 1 ? 0 : kz * TUNE.headKnockDecay;
+    if (surfaceAt(world, tx, tz, me) <= ceiling) { nx = tx; nz = tz; }
+  }
+  // A skill presses through: no bouncing off a rise while boosted or surging.
+  // The head holds its heading and wears the ground ahead down, and goes on
+  // as soon as it's through (the skill's speed floor keeps it pushing).
+  if ((r.boost > 0 || r.surgeT >= 0) && !onLake && r.route === null && surfaceAt(world, nx, nz, me) > ceiling) {
+    wearAhead(world, r, TUNE.pressWear * (r.boost > 0 ? 1 : 0.5), TUNE.pressWearMax);
+    if (surfaceAt(world, nx, nz, me) > ceiling) {
+      if (!r.pressing) world.events.push({ type: 'press', river: r.idx, tick: world.tick });
+      r.pressing = true;
+      r.depth = depthOf(r);
+      return; // held right here this tick, still pushing the way it's aimed
+    }
+  }
+  r.pressing = false;
   if (r.route === null && surfaceAt(world, nx, nz, me) > ceiling && gl > 1e-6) {
     // Slide along the contour, on the side the water is going.
     const ux = g.x / gl, uz = g.z / gl, d = mx * ux + mz * uz;
@@ -894,7 +1509,7 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
       nx = r.x + d.x * v * DT; nz = r.z + d.z * v * DT;
     } else {
       nx = r.x; nz = r.z;
-      r.speed *= 0.8;
+      r.speed *= 0.82; // (0.8: a 20% loss, now 18%)
     }
   }
   if (r.route !== null) {
@@ -916,8 +1531,9 @@ function moveRiver(world, r, { s: steer, f: fwd }) {
   // liftOf): every metre climbed costs speed, so a long climb slows it
   // right down, and running down gives it back through the slope.
   const rise = surfaceAt(world, nx, nz, me) - here;
-  if (rise > 0 && !onLake) {
-    const v2 = r.speed * r.speed - (rise * TUNE.baseSpeed * TUNE.baseSpeed) / TUNE.surgeLift;
+  if (rise > 0 && !onLake && !(r.boost > 0)) {
+    // (Heavier water loses less speed per metre: mass carries a big river further up.)
+    const v2 = r.speed * r.speed - (rise * TUNE.baseSpeed * TUNE.baseSpeed) / (TUNE.surgeLift * (r.mass ?? 1));
     r.speed = Math.max(TUNE.minSpeed, Math.sqrt(Math.max(0, v2)));
   }
   moveTo(world, r, nx, nz);
@@ -928,8 +1544,24 @@ const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 // Bigger first; equal volumes fall back to id so ties never depend on order.
 const biggerFirst = (a, b) => b.volume - a.volume || byId(a, b);
 
+// Two heads touch: the deeper keeps its line, the shallower is knocked off it (and the deeper a little), apart
+// along the line between them, fading through their own flow; the same pair can't collide again for headCool.
+function bounceHeads(world, a, b, dx, dz) {
+  const key = `${a.id}|${b.id}`, cool = (world.headBumps ??= new Map());
+  if (world.tick < (cool.get(key) ?? -1)) return;
+  cool.set(key, world.tick + TUNE.headCool);
+  const [deep, shallow] = a.depth >= b.depth ? [a, b] : [b, a], sign = shallow === a ? 1 : -1;
+  // Heads on the very same spot have no line between them: knock the shallower across the deeper's heading.
+  if (Math.hypot(dx, dz) < 1e-3) { dx = -deep.dz * sign; dz = deep.dx * sign; }
+  const d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d; // from b toward a
+  const ks = TUNE.headKnock, kd = TUNE.headKnock * TUNE.headKnockDeep;
+  shallow.kx = (shallow.kx ?? 0) + sign * nx * ks; shallow.kz = (shallow.kz ?? 0) + sign * nz * ks;
+  deep.kx = (deep.kx ?? 0) - sign * nx * kd; deep.kz = (deep.kz ?? 0) - sign * nz * kd;
+  world.events.push({ type: 'bump', a: a.idx, b: b.idx, hitter: deep.idx, lossA: 0, lossB: 0, gainA: 0, gainB: 0, landed: true, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, tick: world.tick });
+}
+
 function resolveContacts(world) {
-  const grace = TUNE.graceTicks + TUNE.gracePerRiver * world.rivers.length;
+  const grace = Math.min(rule(world, 'graceMax') ?? Infinity, TUNE.graceTicks + TUNE.gracePerRiver * world.rivers.length);
   const rs = world.rivers.filter((r) => isRacing(r) && !r.dropping && world.tick - r.born >= grace);
   if (rs.length < 2) return;
   const { carve, owner } = world;
@@ -948,15 +1580,18 @@ function resolveContacts(world) {
     // Head in a rival's live channel: the channel's water is as deep as it was dug.
     const k = cellIndex(world.terrain, a.x, a.z);
     const o = owner[k];
-    if (o >= 0 && o !== a.idx && live.has(o) && carve[k] > TUNE.contactDepth && isLive(world, k)) {
-      cuts.push([a, a.depth, world.rivers[o], carve[k], k]); // head depth vs the channel as cut right here
-    }
-    // Heads touching.
+    const inCh = o >= 0 && o !== a.idx && live.has(o) && carve[k] > TUNE.contactDepth && isLive(world, k);
+    if (!TUNE.cutRide) { if (inCh) cuts.push([a, a.depth, world.rivers[o], carve[k], k]); } // head depth vs the channel as cut right here
+    else trackChannel(world, a, inCh ? o : -1, k, cuts);
+    // Draining comes only from channels (docs/collisions.md, owner 2026-11-14): a head in a rival's live channel,
+    // by the deeper side, at channelDrain a second.
+    if (inCh) add(a, a.depth, world.rivers[o], carve[k], 'channel');
+    // Heads touching collide and bounce apart; no water changes hands or is lost (owner, 2026-11-16).
     for (const b of rs) {
       if (b.idx <= a.idx) continue;
       const reach = (widthOf(a) + widthOf(b)) / 2;
       const dx = a.x - b.x, dz = a.z - b.z;
-      if (dx * dx + dz * dz < reach * reach) add(a, a.depth, b, b.depth, 'head');
+      if (dx * dx + dz * dz < reach * reach) bounceHeads(world, a, b, dx, dz);
     }
   }
   // Amounts come from volumes at the start of the phase, so order can't matter.
@@ -968,7 +1603,7 @@ function resolveContacts(world) {
     const [win, dw, lose, dl] = dp >= dq ? [p, dp, q, dq] : [q, dq, p, dp];
     const lead = (dw - dl) / Math.max(dl, 0.5);
     if (lead < TUNE.siphonDeadband) continue;
-    const amount = start.get(lose) * TUNE.siphonRate * Math.min(1, lead);
+    const amount = start.get(lose) * (how === 'channel' ? TUNE.channelDrain / TICK_HZ : TUNE.siphonRate) * Math.min(1, lead);
     flows.push({ win, lose, amount, how });
     lost.set(lose, (lost.get(lose) ?? 0) + amount);
   }
@@ -984,7 +1619,10 @@ function resolveContacts(world) {
     // ago holds for pairHold ticks first (hysteresis, so it can't flicker).
     if (rev && world.tick - rev.made < TUNE.pairHold) continue;
     world.junctions.delete(`${win.id}|${lose.id}`);
-    if (!world.junctions.has(jk)) world.events.push({ type: 'junction', from: lose.idx, to: win.idx, tick: world.tick });
+    if (!world.junctions.has(jk)) {
+      const t = world.terrain, n = t.size;
+      world.events.push({ type: 'junction', from: lose.idx, to: win.idx, x: ((k % n) / (n - 1) - 0.5) * t.worldSize, z: (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize, tick: world.tick });
+    }
     world.junctions.set(jk, { from: lose, to: win, made: world.junctions.get(jk)?.made ?? world.tick, until: world.tick + TUNE.liveTicks, share: dw / (dw + dl), s: nearestS(world, lose, k), at: nearestIndex(world, win, k) });
   }
   for (const jk of [...world.junctions.keys()].sort()) {
@@ -1030,25 +1668,144 @@ function resolveContacts(world) {
     if (!top.has(f.lose) || amount > top.get(f.lose).amount) top.set(f.lose, { by: f.win, amount });
   }
   for (const r of [...top.keys()].sort(byId)) {
-    if (r.volume >= TUNE.floor * TUNE.startVolume) continue;
+    if (r.volume >= knockoutFloor(r)) continue;
     const by = top.get(r).by;
     r.out = { by: by.id, tick: world.tick };
-    world.events.push({ type: 'merge', winner: by.idx, loser: r.idx, gain: 0, how: 'drained', tick: world.tick });
+    // What's left of a river knocked out runs on into the one that drained it, so
+    // no water leaves the world (T178: the sink barely curbed the snowball and lost
+    // about 16% of a crowded field's water per race).
+    const gain = TUNE.knockoutHandoff ? r.volume : 0;
+    if (gain > 0) { grow(by, gain); grow(r, -gain); }
+    world.events.push({ type: 'merge', winner: by.idx, loser: r.idx, gain, how: 'drained', tick: world.tick });
   }
 }
 
 // How far down the slope a point is: 0 at the summit end, 1 at the sea end.
 export function slopeT(world, x, z) {
-  const t = world.terrain, u = (x * t.axis.x + z * t.axis.y) / (t.worldSize / 2);
+  if (isSummit(world)) { const t = world.terrain, k = cellIndex(t, x, z); return t.along[k]; } // 0 at the peak, 1 at the sea
+  const t = world.terrain, u = (x * t.axis.x + z * t.axis.y) / (t.worldSize / 2) - t.shift;
   return (u + t.long) / (2 * t.long);
 }
 
 // Where the heat front stands (as slopeT), or -Infinity before it starts.
 export function heatFront(world) {
+  if (isSummit(world)) return -Infinity; // no heat wave down a peak with the sea all round
   const ticks = world.tick - TUNE.heatStart;
   if (ticks < 0) return -Infinity;
   const t = world.terrain;
   return -0.02 + (ticks * TUNE.heatSpeed * DT) / (2 * t.long * (t.worldSize / 2));
+}
+
+// Drop clouds this tick: each drains into every river inside it, equally, at
+// most water0/cloudDrain a tick, shrinking as it empties and rising as it
+// lightens. Once every river has landed, what's left goes into the sky.
+// Falling drops that touch and are closing knock each other apart: the
+// closing speed, split by weight (a heavier drop is pushed less), becomes a
+// fading sideways knock, and each loses water to spray (into the sky store) in
+// proportion to how hard it was knocked. Pairs in id order, so the result never
+// depends on the order rivers were added.
+// The descent's opening (the client's comet shot): no bumps while it plays.
+export const calm = (r) => (r.fallT ?? 0) < TUNE.dropCalm;
+
+function dropBumps(world) {
+  const falling = world.rivers.filter((r) => isRacing(r) && r.dropping).sort(byId);
+  // Slipstream: a drop flying close behind another, at its height, glides faster
+  // next tick (less air to push), so a chaser can close on a drop as fast as itself.
+  for (const r of falling) {
+    r.draft = falling.some((o) => {
+      if (o === r) return false;
+      const ox = o.x - r.x, oz = o.z - r.z, along = ox * r.dx + oz * r.dz, across = Math.abs(ox * r.dz - oz * r.dx);
+      return along > 0 && along < TUNE.draftLength && across < TUNE.draftWidth && Math.abs(o.alt - r.alt) < TUNE.bumpDepth;
+    });
+  }
+  const bumps = (world.bumps ??= new Map());
+  for (let i = 0; i < falling.length; i++) for (let j = i + 1; j < falling.length; j++) {
+    const a = falling[i], b = falling[j];
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    if (d > TUNE.bumpRadius || Math.abs(a.alt - b.alt) > TUNE.bumpDepth) continue;
+    if (calm(a) || calm(b)) continue; // the opening shot: nobody can be hit while they can't steer
+    const key = `${a.id}|${b.id}`;
+    if (world.tick < (bumps.get(key) ?? -1)) continue;
+    const nx = d > 1e-6 ? dx / d : 1, nz = d > 1e-6 ? dz / d : 0;
+    const va = a.glideV ?? TUNE.glideSpeed, vb = b.glideV ?? TUNE.glideSpeed;
+    const close = (a.dx * va + (a.kx ?? 0) - b.dx * vb - (b.kx ?? 0)) * nx + (a.dz * va + (a.kz ?? 0) - b.dz * vb - (b.kz ?? 0)) * nz;
+    if (close <= TUNE.bumpMin) continue; // drifting apart, or only brushing
+    // Only a ram is a bump (owner 2026-11-17: bumping should be more involved): one of them is dashing into the
+    // other. Drops that merely cross pass by: 50-70 accidental touches a race spilled as much water as every cloud gave.
+    if (TUNE.ramOnly && !(a.dashT > 0) && !(b.dashT > 0)) continue;
+    bumps.set(key, world.tick + TUNE.bumpCool);
+    const ma = Math.max(0.2, a.size), mb = Math.max(0.2, b.size);
+    const ka = close * TUNE.bumpKnock * (mb / (ma + mb)), kb = close * TUNE.bumpKnock * (ma / (ma + mb));
+    a.kx = (a.kx ?? 0) - nx * ka; a.kz = (a.kz ?? 0) - nz * ka;
+    b.kx = (b.kx ?? 0) + nx * kb; b.kz = (b.kz ?? 0) + nz * kb;
+    // Water lost to spray. With bumpSteal (the battle rule): the side that hit with more
+    // momentum (water x speed into the other) wins; the loser spills water in proportion
+    // to how hard it was hit, the winner soaks up most of it and spills a little itself.
+    // Without it: both lose, the harder knocked and the rammed one more (the old rule).
+    const ca = Math.max(0, (a.dx * va) * nx + (a.dz * va) * nz), cb = Math.max(0, -((b.dx * vb) * nx + (b.dz * vb) * nz));
+    let la, lb, ga = 0, gb = 0;
+    if (TUNE.bumpSteal) {
+      const pa = a.volume * (ca + 1), pb = b.volume * (cb + 1), aWins = pa > pb || (pa === pb && a.id < b.id);
+      const [win, lose, kl] = aWins ? [a, b, kb] : [b, a, ka];
+      // A ram takes a real share (Burnout's takedown pays the hitter in what wins the race, bs flood-152).
+      const spill = TUNE.ramOnly ? lose.volume * TUNE.ramTake : Math.min(lose.volume * TUNE.bumpLossMax, lose.volume * TUNE.bumpLoss * 2 * (kl / TUNE.glideSpeed));
+      const winSpill = spill * TUNE.bumpWinLoss, take = spill * TUNE.bumpTransfer;
+      if (aWins) { lb = spill; la = winSpill; ga = take; } else { la = spill; lb = winSpill; gb = take; }
+    } else {
+      const ramA = ca + cb > 0 ? ca / (ca + cb) : 0.5;
+      const lose = (r, k, ram) => Math.min(r.volume * TUNE.bumpLossMax, r.volume * TUNE.bumpLoss * (k / TUNE.glideSpeed) * (1.5 - ram));
+      la = lose(a, ka, ramA); lb = lose(b, kb, 1 - ramA);
+      const take = TUNE.bumpTransfer * Math.max(la, lb);
+      if (la < lb) ga = take; else gb = take;
+    }
+    // The hitter (more of its own speed into the other) is checked: slowed for a second.
+    // The one hit darts away, faster for half a second, so a bump never pins a drop down.
+    const aHits = ca > cb || (ca === cb && a.id < b.id), [hitter, hit] = aHits ? [a, b] : [b, a];
+    hitter.recoilT = TUNE.bumpRecoilTicks; hit.burstT = TUNE.bumpBurstTicks;
+    hit.hitBy = { id: hitter.id, tick: world.tick };
+    grow(a, ga - la); grow(b, gb - lb);
+    world.sky = (world.sky ?? 0) + la + lb - ga - gb;
+    world.events.push({ type: 'bump', a: a.idx, b: b.idx, hitter: hitter.idx, lossA: la, lossB: lb, gainA: ga, gainB: gb, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, tick: world.tick });
+  }
+}
+
+function dropClouds(world) {
+  const clouds = world.clouds;
+  if (!clouds) return;
+  const falling = world.rivers.some((r) => isRacing(r) && r.dropping);
+  for (const c of clouds) {
+    if (c.low) continue;
+    const inside = (c.inside ?? []).sort(byId);
+    c.inside = [];
+    if (!falling && c.water > 0) { world.sky = (world.sky ?? 0) + c.water; c.water = 0; c.taken = -2; continue; }
+    if (!inside.length || c.water <= 0) continue;
+    const drain = Math.min(c.water, c.water0 / TUNE.cloudDrain), share = drain / inside.length;
+    c.water -= drain;
+    for (const r of inside) {
+      grow(r, share);
+      world.events.push({ type: 'cloud', river: r.idx, amount: share, cloud: c.id, tick: world.tick });
+    }
+    c.radius = Math.max(TUNE.cloudRadius * 0.25, TUNE.cloudRadius * 1.2 * Math.cbrt(c.water / (TUNE.cloudWater[1] * TUNE.dropCloudShare)));
+    c.alt += TUNE.cloudLift * (drain / c.water0);
+    if (c.water <= 0) c.taken = inside[0].idx;
+  }
+}
+
+// The water cycle's ledger. The source pump is the one place water comes from
+// nothing: it replaces what each channel loses to evaporation and seepage, so
+// the river's volume holds, and the losses go to the sky (storms) and the
+// ground store (springs, later). Water reaching the sea is counted there.
+function waterCycle(world) {
+  const w = (world.water ??= { pumped: 0, sky: 0, ground: 0, sea: 0 });
+  for (const r of world.rivers) {
+    if (!isRacing(r) || r.dropping || !r.path.length) continue;
+    const area = r.path[r.path.length - 1].s * widthOf(r);
+    const evap = area * TUNE.evapRate, seep = area * TUNE.seepRate;
+    world.sky = (world.sky ?? 0) + evap;
+    w.ground += seep;
+    w.pumped += evap + seep;
+  }
+  w.sky = world.sky ?? 0;
 }
 
 // Weather, once per tick: the heat front dries the lakes it has passed;
@@ -1064,34 +1821,51 @@ function weather(world) {
       for (const l of world.lakes) {
         const x = (l.gx / (n - 1) - 0.5) * t.worldSize, z = (l.gy / (n - 1) - 0.5) * t.worldSize;
         if (slopeT(world, x, z) >= front || world.lakeVol[l.id] <= 0) continue;
-        const dry = Math.min(world.lakeVol[l.id], TUNE.heatLake);
+        const dry = Math.min(world.lakeVol[l.id], world.lakeCap[l.id] * TUNE.heatDrop / lakeSpan(world, l.id));
         world.lakeVol[l.id] -= dry;
+        world.sky = (world.sky ?? 0) + dry; // up into the sky, for the next storm
         world.events.push({ type: 'evaporate', lake: l.id, amount: dry, tick: world.tick });
       }
     }
   }
-  // Storms: each one blows in from one side of the island ahead of the pack
-  // and sweeps right across it to the other, drifting down the slope as it
-  // goes, raining into every river head and lake under it.
-  // One storm at a time: the next blows in stormGap after the last has gone.
-  if (!world.storms.length && world.tick >= (world.stormNext ?? TUNE.stormStart) && racing.length) {
-    const rng = stream(world.terrain.seed, `storm:${world.tick}`);
-    const ts = racing.map((r) => slopeT(world, r.x, r.z)).sort((a, b) => a - b);
-    const tAt = Math.min(0.95, ts[ts.length >> 1] + 0.05 + 0.12 * rng());
-    const t = world.terrain, ax = t.axis.x, az = t.axis.y, half = t.worldSize / 2;
-    const u = (tAt * 2 * t.long - t.long) * half;
-    const from = rng() < 0.5 ? -1 : 1, span = TUNE.stormSpan;
-    const x = ax * u - az * span * from, z = az * u + ax * span * from;
-    const across = -from * (TUNE.stormSpeed[0] + (TUNE.stormSpeed[1] - TUNE.stormSpeed[0]) * rng());
-    const along = TUNE.stormDrift[0] + (TUNE.stormDrift[1] - TUNE.stormDrift[0]) * rng();
-    const ticks = Math.ceil(((2 * span) / Math.abs(across)) * TICK_HZ);
-    const s = { id: world.tick, x, z, vx: ax * along - az * across, vz: az * along + ax * across, until: world.tick + ticks, radius: TUNE.stormRadius };
+  // Storms: each one forms at a random spot past the first quarter of the
+  // course and heads off in a random direction, raining steadily as it goes
+  // (it shrinks as it empties) and raining into every river (head or channel)
+  // and lake under it. A river under it costs the storm double what it gains.
+  // Up to stormMax storms at once; after one ends the next waits stormGap.
+  if (world.storms.length < TUNE.stormMax && world.tick >= (world.stormNext ?? TUNE.stormStart) && racing.length && (world.sky ?? 0) >= TUNE.stormMinWater) {
+    const rng = stream(world.terrain.seed, `storm:${world.tick}:${world.storms.length}`);
+    // Around the middle of the field: the mean slope position of the rivers
+    // from 3rd place to 3rd from last (the two out front and the two at the
+    // back don't pull it), never above the first quarter of the course.
+    const landed = racing.filter((r) => !r.dropping);
+    const ts = (landed.length ? landed : racing).map((r) => slopeT(world, r.x, r.z)).sort((a, b) => b - a);
+    const mid = ts.length >= 5 ? ts.slice(2, ts.length - 2) : ts;
+    const hi = mid[0], lo = mid[mid.length - 1], mean = mid.reduce((a, b) => a + b, 0) / mid.length;
+    const tAt = Math.min(0.95, Math.max(0.25, Math.min(hi, Math.max(lo, mean + (rng() - 0.5) * (hi - lo)))));
+    const t = world.terrain, ax = t.axis.x, az = t.axis.y, half = t.worldSize / 2, span = TUNE.stormSpan;
+    let x, z;
+    if (isSummit(world)) {
+      // Over the middle of the field: near a river from the middle of the standings.
+      const mids = standings(world).filter((r) => isRacing(r) && !r.dropping), m = mids[mids.length >> 1] ?? landed[0] ?? racing[0];
+      x = m.x + (rng() * 2 - 1) * 3000; z = m.z + (rng() * 2 - 1) * 3000;
+    } else {
+      const u = (tAt * 2 * t.long - t.long + t.shift) * half, side = (rng() * 2 - 1) * span * 0.7;
+      x = ax * u - az * side; z = az * u + ax * side;
+    }
+    const heading = rng() * Math.PI * 2;
+    const speed = TUNE.stormSpeed[0] + (TUNE.stormSpeed[1] - TUNE.stormSpeed[0]) * rng();
+    const ticks = Math.ceil(((2 * span) / speed) * TICK_HZ);
+    const water = Math.min(world.sky, TUNE.stormMaxWater);
+    world.sky -= water;
+    const s = { id: world.tick * 4 + world.storms.length, x, z, vx: Math.cos(heading) * speed, vz: Math.sin(heading) * speed, until: world.tick + ticks, radius: TUNE.stormRadius, water, water0: water, drizzle: water / ticks };
     world.storms.push(s);
     world.events.push({ type: 'storm', on: true, id: s.id, x, z, radius: s.radius, tick: world.tick });
   }
   const t = world.terrain, n = t.size;
   for (const s of [...world.storms]) {
-    if (world.tick >= s.until) {
+    if (world.tick >= s.until || s.water <= 0) {
+      world.sky = (world.sky ?? 0) + Math.max(0, s.water); // what it didn't rain goes back up
       world.storms.splice(world.storms.indexOf(s), 1);
       world.stormNext = world.tick + TUNE.stormGap;
       world.events.push({ type: 'storm', on: false, id: s.id, tick: world.tick });
@@ -1099,11 +1873,35 @@ function weather(world) {
     }
     s.x += s.vx * DT;
     s.z += s.vz * DT;
+    // Off the island (past the summit, the sea or the sides), it's gone.
+    const st = slopeT(world, s.x, s.z), side = -s.x * t.axis.y + s.z * t.axis.x;
+    if (isSummit(world) ? st >= 1 : st < 0 || st > 1.05 || Math.abs(side) > TUNE.stormSpan * 1.1) s.until = world.tick;
+    const ledger = (world.water ??= { pumped: 0, sky: 0, ground: 0, sea: 0 });
+    // It rains as it travels, onto the ground, and shrinks as it empties.
+    const drizzle = Math.min(s.water, s.drizzle);
+    s.water -= drizzle; ledger.ground += drizzle;
+    s.radius = TUNE.stormRadius * Math.max(0.35, Math.sqrt(Math.max(0, s.water) / s.water0));
     const r2 = s.radius * s.radius;
     for (const r of racing) {
-      if ((r.x - s.x) ** 2 + (r.z - s.z) ** 2 > r2) continue;
-      if (r.inLake >= 0) world.lakePending[r.inLake] += TUNE.stormRain;
-      else grow(r, TUNE.stormRain);
+      // Rain on the head counts in full; rain on the channel behind it counts
+      // for the share of the storm's width the channel runs under.
+      let wet = (r.x - s.x) ** 2 + (r.z - s.z) ** 2 <= r2 ? 1 : 0;
+      if (!wet && r.path.length) {
+        let under = 0;
+        for (let k = r.path.length - 1, prev = null; k >= 0; k -= 4) {
+          const p = r.path[k];
+          const inside = (p.x - s.x) ** 2 + (p.z - s.z) ** 2 <= r2;
+          if (inside && prev) under += Math.abs(prev.s - p.s);
+          prev = inside ? p : null;
+        }
+        wet = Math.min(1, under / (2 * s.radius));
+      }
+      if (wet <= 0) continue;
+      const rain = Math.min(s.water / 2, TUNE.stormRain * wet);
+      if (rain <= 0) break;
+      s.water -= 2 * rain; ledger.ground += rain; // double off the cloud: half soaks in
+      if (r.inLake >= 0) world.lakePending[r.inLake] += rain;
+      else grow(r, rain);
       r.rained = world.tick;
     }
     // Lakes under it fill, more the more of them it covers.
@@ -1111,7 +1909,9 @@ function weather(world) {
       const lx = (l.gx / (n - 1) - 0.5) * t.worldSize, lz = (l.gy / (n - 1) - 0.5) * t.worldSize;
       const reach = s.radius + Math.sqrt(l.cells) * t.cell * 0.5;
       if ((lx - s.x) ** 2 + (lz - s.z) ** 2 > reach * reach) continue;
-      world.lakePending[l.id] += TUNE.stormLakeRain * Math.min(l.cells, TUNE.lakeCellCap);
+      const rain = Math.min(Math.max(0, s.water), TUNE.stormLakeRain * Math.min(l.cells, TUNE.lakeCellCap));
+      s.water -= rain;
+      world.lakePending[l.id] += rain;
     }
   }
 }
@@ -1187,11 +1987,12 @@ function hydrology(world) {
     if (gain > 0) {
       feed(r, o.at ?? 0, gain);
       r.inflow += gain;
+      r.lakeTaken = (r.lakeTaken ?? 0) + gain; // lake water shortens skill cooldowns (coolOf)
       (r.lakeFeeds ??= new Map()).set(o.at ?? 0, lake); // that pulse is this lake's water
     }
     // Erosion follows the water over the lip and the river's volume: a high
     // lake and a big river cut fast; as the lake drops to the lip it slows.
-    o.e = Math.min(t.filled[o.cell] - SEA_LEVEL - 0.5, o.e + TUNE.erodeK * h * r.size);
+    o.e = Math.min(t.filled[o.cell] - SEA_LEVEL - 0.5, outletFloor(world, lake, o.cell), o.e + TUNE.erodeK * TUNE.pebbleWear * h * r.size); // pebble wears slowly
   }
   // Over the rim: spill.
   for (let lake = 0; lake < L; lake++) {
@@ -1252,6 +2053,38 @@ function feed(r, at, litres) {
 }
 
 // The path point of river r nearest cell k (searching back from the head).
+// Cuts and rides (owner, 2026-11-09). A cut is a crossing: the head comes in from one bank and leaves by the
+// other within cutSpan channel widths of travel; only then does the junction form. Staying in a rival's
+// channel rideTicks is a ride: the rider leaks water into the channel (down to whatever it feeds) and the
+// owner's waves splash off it, shoving it on, their water going to the sky. Entering or leaving along it is no cut.
+function trackChannel(world, a, o, k, cuts) {
+  const t = world.terrain, ch = a.ch;
+  const sideOf = (c, x, z) => Math.sign(c.dx * (z - c.pz) - c.dz * (x - c.px)) || 1;
+  if (ch && ch.o !== o) {
+    // Leaving (or into another channel): a cut if it came in one side and left the other, quickly.
+    const rival = world.rivers[ch.o];
+    if (!ch.ride && isRacing(rival) && sideOf(ch, a.x, a.z) === -ch.side && a.travelled - ch.s <= TUNE.cutSpan * widthOf(rival)) cuts.push([a, a.depth, rival, world.carve[ch.k], ch.k]);
+    a.ch = null;
+  }
+  if (o >= 0 && !a.ch) {
+    const rival = world.rivers[o], i = nearestIndex(world, rival, k), P = rival.path;
+    const p0 = P[Math.max(0, i - 1)], p1 = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(p1.x - p0.x, p1.z - p0.z) || 1;
+    const c = { o, k, s: a.travelled, tick: world.tick, dx: (p1.x - p0.x) / l, dz: (p1.z - p0.z) / l, px: P[i].x, pz: P[i].z, ride: false };
+    c.side = sideOf(c, a.lastX ?? a.x, a.lastZ ?? a.z);
+    a.ch = c;
+  }
+  if (a.ch) {
+    const rival = world.rivers[a.ch.o];
+    a.ch.at = nearestIndex(world, rival, k);
+    if (!a.ch.ride && world.tick - a.ch.tick >= TUNE.rideTicks) a.ch.ride = true;
+    if (a.ch.ride && isRacing(rival)) { // the leak: into the channel, down to its head (and lakes on the way)
+      const leak = a.volume * TUNE.rideLeak;
+      grow(a, -leak); feed(rival, a.ch.at, leak);
+    }
+  }
+  a.lastX = a.x; a.lastZ = a.z;
+}
+
 function nearestIndex(world, r, k) {
   const t = world.terrain, n = t.size;
   const kx = ((k % n) / (n - 1) - 0.5) * t.worldSize, kz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
@@ -1272,7 +2105,7 @@ export function pulseEvery(r) {
 
 // Pulses, once per tick: release, run down the channel, arrive.
 function pulses(world) {
-  const t = world.terrain, n = t.size;
+  const t = world.terrain, n = t.size, sl = world.slide?.state === 'dammed' ? world.slide : null;
   const cutsOf = new Map();
   for (const jk of [...world.junctions.keys()].sort()) {
     const j = world.junctions.get(jk);
@@ -1287,7 +2120,20 @@ function pulses(world) {
     if (world.tick >= r.pulseAt) {
       const every = pulseEvery(r);
       r.pulseAt = world.tick + every;
-      r.pulses.push({ s: 0, i: 0, amount: r.feeds.get(0) ?? 0, flow: dischargeOf(r) * every, every, erode: true, lakes: [] });
+      r.pulses.push({ s: 0, i: 0, amount: r.feeds.get(0) ?? 0, flow: dischargeOf(r) * every, every, erode: true, lakes: [], t: world.tick });
+      // After the landslide's dam bursts, pulses come from the dam (owner, 2026-11-18), not from the source: each
+      // carries back the water one of this river's pulses lost into the basin, until the source's own pulses
+      // launched since the burst reach the crossing (or the stored water runs out).
+      const df = r.damFeed;
+      if (df) {
+        const caught = r.pulses.some((q) => q.t >= df.from && q.i >= df.at);
+        if (caught || df.left <= 0 || df.at >= r.path.length) r.damFeed = null;
+        else {
+          const amount = Math.min(df.left, df.per);
+          df.left -= amount;
+          r.pulses.push({ s: r.path[df.at].s, i: df.at, amount, flow: 0, every, erode: true, lakes: [], t: df.from - 1 });
+        }
+      }
       for (const [at, litres] of [...r.feeds].sort((a, b) => a[0] - b[0])) {
         if (at === 0) continue;
         const p = r.path[Math.min(at, r.path.length - 1)];
@@ -1306,6 +2152,21 @@ function pulses(world) {
       // Every path point passed this tick.
       while (p.i < r.path.length && r.path[p.i].s <= s1) {
         const q = r.path[p.i++], c = cellIndex(t, q.x, q.z);
+        if (TUNE.cutRide && p.amount > 0) for (const rd of world.rivers) {
+          if (!rd.ch?.ride || rd.ch.o !== r.idx || rd.ch.at !== p.i - 1 || !isRacing(rd)) continue;
+          // The wave splashes off the rider: it shoves the rider on, its water goes to the sky, the owner never gets it.
+          const shove = TUNE.ridePush * TUNE.baseSpeed * Math.min(1, p.amount / (rd.volume * TUNE.surgeShare));
+          rd.speed = Math.min(rd.speed + shove, TUNE.maxSpeed * (rd.mass ?? 1) * TUNE.surgeCap);
+          world.sky = (world.sky ?? 0) + p.amount; p.amount = 0;
+          world.events.push({ type: 'splash', river: rd.idx, owner: r.idx, tick: world.tick });
+          break;
+        }
+        // A channel the landslide's debris cut: the pulse goes no further, its water into the basin behind the dam.
+        if (sl?.cut?.[c]) {
+          // Remembered per river (where, how much, how many): once the dam bursts its pulses start again from here.
+          const e = ((sl.cutLog ??= {})[r.idx] ??= { at: p.i - 1, lost: 0, n: 0 }); e.at = p.i - 1; e.lost += p.flow + p.amount; e.n++;
+          sl.pondVol += p.flow + p.amount; p.flow = 0; p.amount = 0; p.dead = true; break;
+        }
         // (The head itself doesn't erode: a head that stops can't dig itself a pit.)
         if (p.erode && p.i <= r.path.length - TUNE.headSpared) erodeAt(world, r, c, flow, p.every);
         const lake = world.lakeOf[c];
@@ -1326,6 +2187,17 @@ function pulses(world) {
               world.events.push({ type: 'soak', river: r.idx, lake, amount: take, tick: world.tick });
             }
           }
+          // Lakes are junctions (owner, 2026-11-09): the wave ends here. Its water joins the lake, and the
+          // lake's rising level pours out through every outlet (by depth over each lip), feeding every river
+          // that leaves it. Not river water passing through: the lake's own gain, shared by all its outlets.
+          if (TUNE.lakeJunctions && p.amount > 0) {
+            // Shared at once over every river leaving the lake, by how deep each has cut its outlet
+            // (stored in the lake, a full lake spilled it into ownerless channels: finishes 9 -> 5).
+            const outs = world.rivers.filter((o) => isRacing(o) && !o.dropping && o.via.has(lake)).sort(byId);
+            const wsum = outs.reduce((a, o) => a + Math.max(0.5, o.via.get(lake).e), 0);
+            for (const o of outs) feed(o, o.via.get(lake).at ?? 0, p.amount * Math.max(0.5, o.via.get(lake).e) / wsum);
+            if (outs.length) p.amount = 0;
+          }
         }
       }
       // A rival's cut on the way takes its share.
@@ -1340,6 +2212,7 @@ function pulses(world) {
         feed(j.to, j.at, take);
         world.events.push({ type: 'siphon', from: r.idx, to: j.to.idx, amount: take, how: 'junction', tick: world.tick });
       }
+      if (p.dead) continue;
       p.s = s1;
       if (s1 < head) { keep.push(p); continue; }
       // At the head: the river swells (or, with its head in a lake, the lake does).
@@ -1347,7 +2220,10 @@ function pulses(world) {
       // full lake passes it straight on to the head (what flows into a full
       // reservoir flows out), so the head still swells and surges.
       const L = r.inLake;
-      if (L >= 0 && lakeLevel(world, L) < world.lakeBrim[L]) { world.lakePending[L] += p.flow + p.amount; world.lakeFlow[L] += p.flow; }
+      // Behind the dam: all the water upstream drains into the basin (owner, 2026-11-16: counting only heads inside the
+      // basin's cells filled it too slowly and held the valley shut for 30-80 s).
+      if (sl?.state === 'dammed' && world.toBeach[cellIndex(t, r.x, r.z)] >= sl.reach) sl.pondVol += p.flow + p.amount;
+      else if (L >= 0 && lakeLevel(world, L) < world.lakeBrim[L]) { world.lakePending[L] += p.flow + p.amount; world.lakeFlow[L] += p.flow; }
       else if (p.amount > 0) {
         grow(r, p.amount);
         // The wave hits the head and shoves it on: a surge of speed, bigger
@@ -1367,11 +2243,14 @@ function pulses(world) {
 // river's flow depth, shallower at the banks), the river's size and the slope
 // there, for the whole interval since the last pulse. Big rivers on steep
 // ground carve canyons; small ones on the flats barely scour.
+// The mountain top is rock down to rockBelow metres (by water) under the start line: channels there never erode.
+const onRock = (world, k) => (isSummit(world) ? world.terrain.height[k] > spawnBand(world).target - 150 : world.toBeach[k] > startLine(world).L - TUNE.rockBelow);
+
 function erodeAt(world, r, c, flow, every) {
   const t = world.terrain, n = t.size, cx = c % n, cy = (c - cx) / n;
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const k = (cy + dy) * n + cx + dx;
-    if (k < 0 || k >= n * n || world.owner[k] !== r.idx || t.filled[k] <= SEA_LEVEL || underWater(world, k)) continue;
+    if (k < 0 || k >= n * n || world.owner[k] !== r.idx || t.filled[k] <= SEA_LEVEL || underWater(world, k) || onRock(world, k)) continue;
     if (world.erodedBy?.[k] === world.tick) continue; // once a tick, however many points cross it
     (world.erodedBy ??= new Int32Array(n * n).fill(-1))[k] = world.tick;
     const was = world.carve[k];
@@ -1405,6 +2284,12 @@ function erodeTrails(world) {
 
 // Litres per tick a river delivers into lakes downstream of it: heavier rivers
 // carry more (size squared), so they fill basins faster.
+// Drained below this a river is out: 40% of the starting water, or half the
+// most it has ever held, whichever is higher (ADR 0007).
+export function knockoutFloor(r) {
+  return Math.max(TUNE.floor * TUNE.startVolume, TUNE.floorPeak * (r.peak ?? r.volume));
+}
+
 export function dischargeOf(r) {
   return TUNE.discharge * r.size * r.size;
 }
@@ -1424,9 +2309,12 @@ export function isLive(world, k) {
 // size, the fourth root), so a bigger river pushes over rises a small one can't.
 // How high the water can run up a rise: the head's height plus what its
 // speed carries it (fast water surges over bumps, slow water stops at them).
+// Does this head break trees? By force: size times speed (a small fast head smashes through, a slow one is held up).
+export const breaksTrees = (r) => (r.size ?? 1) * Math.max(r.speed ?? 0, TUNE.minSpeed) / TUNE.baseSpeed >= TUNE.treeBreak;
+
 export function liftOf(r) {
   const v = (r.speed ?? 0) / TUNE.baseSpeed;
-  return headOf(r) + Math.min(TUNE.surgeLiftMax, TUNE.surgeLift * v * v);
+  return headOf(r) + Math.min(TUNE.surgeLiftMax, TUNE.surgeLift * v * v) + (r.boost > 0 ? TUNE.gougeLift * (r.size ?? 1) : 0) + (r.surgeT >= 0 ? TUNE.surgeHop : 0);
 }
 
 export function headOf(r) {
@@ -1444,23 +2332,53 @@ export function widthOf(r) {
 // Finish order, then racers by distance left, then the absorbed (latest out first).
 export function standings(world) {
   const fin = world.rivers.filter((r) => r.finished).sort((a, b) => a.finishTick - b.finishTick || biggerFirst(a, b));
-  const left = (r) => world.reach[cellIndex(world.terrain, r.x, r.z)];
+  const left = (r) => world.toBeach[cellIndex(world.terrain, r.x, r.z)];
   const racing = world.rivers.filter(isRacing).sort((a, b) => left(a) - left(b) || byId(a, b));
   const out = world.rivers.filter((r) => r.out).sort((a, b) => b.out.tick - a.out.tick || biggerFirst(a, b));
   return [...fin, ...racing, ...out];
+}
+
+// Behind the start line: land whose water route to the beach is longer than the
+// line's. A landed river can never go there (owner, 2026-11-09).
+export function behindLine(world, x, z) {
+  if (isSummit(world)) return false; // water off a peak can't climb back up it anyway
+  const t = world.terrain, k = cellIndex(t, x, z);
+  if (!(t.filled[k] > SEA_LEVEL)) return false;
+  const tb = world.toBeach[k], line = startLine(world);
+  if (tb < 1e8) return tb > line.L * (1 + TUNE.lineTol);
+  return slopeT(world, x, z) < line.t; // ground with no route to the beach: judge by the slope
 }
 
 function moveTo(world, r, nx, nz) {
   const half = world.terrain.worldSize / 2;
   nx = Math.max(-half, Math.min(half, nx));
   nz = Math.max(-half, Math.min(half, nz));
+  // The start line is a wall from the course side: slide along it, never through.
+  // (Not at sea: the current along the coast may brush land behind the line, and must carry on to the beach.)
+  if (!r.dropping && world.terrain.filled[cellIndex(world.terrain, r.x, r.z)] > SEA_LEVEL && behindLine(world, nx, nz) && !behindLine(world, r.x, r.z)) {
+    if (!behindLine(world, nx, r.z)) nz = r.z;
+    else if (!behindLine(world, r.x, nz)) nx = r.x;
+    else {
+      // Blocked both ways (heading along the line): turn down the slope and go that way, never
+      // freeze on the line (a river landed facing along it stood still for 90 s).
+      const f = courseDir(world, r.x, r.z), ax = f.x, az = f.z, d = Math.hypot(nx - r.x, nz - r.z);
+      if (!behindLine(world, r.x + ax * d, r.z + az * d)) { nx = r.x + ax * d; nz = r.z + az * d; r.dx = ax; r.dz = az; }
+      // else: every way is 'behind' (the route twists right at the line): let it go rather than freeze it there.
+    }
+  }
   const mx = nx - r.x, mz = nz - r.z;
   const moved = Math.sqrt(mx * mx + mz * mz);
   r.travelled += moved;
   r.x = nx; r.z = nz;
   // In a lake the river's volume holds: its water goes into the lake.
   // What a longer channel gathers comes down it from the source, in pulses.
-  if (world.lakeOf[cellIndex(world.terrain, nx, nz)] < 0) feed(r, 0, moved * TUNE.trickle);
+  if (world.lakeOf[cellIndex(world.terrain, nx, nz)] < 0) {
+    const behind = TUNE.catchUp && world.leadReach !== undefined && world.toBeach[cellIndex(world.terrain, nx, nz)] - world.leadReach > TUNE.catchUpGap;
+    feed(r, 0, moved * TUNE.trickle * (behind ? 1 + TUNE.catchUp : 1));
+    const cost = moved * TUNE.carveCost * TUNE.width * r.size * depthOf(r);
+    grow(r, -cost);
+    r.peak = Math.max(r.volume, (r.peak ?? r.volume) - cost); // paying to carve never brings the knockout floor closer
+  }
 }
 
 // Send a head on a lake to its lowest exit, by a path over the lake's water
@@ -1495,7 +2413,7 @@ function setExit(world, r, lake) {
 // sea round the stands (the fill's tree runs straight through them).
 function wayOut(world, r, c) {
   const t = world.terrain, round = world.roundReach;
-  if (!round || r.size >= TUNE.treeBreak || round[c] < 0) return downhill(t, c);
+  if (!round || breaksTrees(r) || round[c] < 0) return downhill(t, c);
   const n = t.size, cx = c % n, cy = (c - cx) / n;
   let best = -1, bd = round[c];
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -1515,9 +2433,32 @@ function lowestExit(world, lake, self) {
   for (const o of world.rivers) {
     if (o === self) continue; // not back to where it already failed to get out
     const ot = o.via.get(lake);
-    if (ot && f[ot.cell] - ot.e < low) { low = f[ot.cell] - ot.e; best = ot.cell; }
+    // (Ties go to the lower cell index, not to whichever river was added first:
+    // the race must not depend on the order rivers joined.)
+    const lip = f[ot?.cell] - ot?.e;
+    if (ot && (lip < low || (lip === low && ot.cell < best)) && !drainsBack(world, ot.cell, lake)) { low = lip; best = ot.cell; }
   }
   return best;
+}
+
+// Whether the ground past an outlet runs straight back into its own lake. A
+// river that left over a bank cut its outlet where it climbed out, and the
+// fill's downhill tree from there can lead back in: an exit there only loops.
+function drainsBack(world, cell, lake) {
+  const t = world.terrain;
+  for (let k = cell, i = 0; k >= 0 && i < 64; k = downhill(t, k), i++) {
+    if (world.lakeOf[k] === lake) return true;
+    if (world.lakeOf[k] >= 0) return false;
+  }
+  return false;
+}
+
+// The deepest an outlet may be cut: its lip never more than outletDrain below
+// the level the lake starts at, so outlets bleed a lake's top off (and feed
+// rivers from the start) but never empty it into a pit.
+export const outletLipFloor = (world, lake) => world.lakeBed[lake] + TUNE.pebbleBed;
+function outletFloor(world, lake, cell) {
+  return Math.max(0, world.terrain.filled[cell] - outletLipFloor(world, lake));
 }
 
 function joinLake(world, r, lake, cell) {
@@ -1527,8 +2468,8 @@ function joinLake(world, r, lake, cell) {
   // lower outlet. As wide as the head; from then on only the water through it
   // deepens it.
   const ground = world.terrain.filled[cell];
-  const lip = Math.max(SEA_LEVEL + 0.5, Math.min(ground, lakeLevel(world, lake)) - r.depth);
-  r.via.set(lake, { cell, e: Math.max(0, ground - lip), w: widthOf(r), born: world.tick, at: Math.max(0, r.path.length - 1) });
+  const lip = Math.max(SEA_LEVEL + 0.5, Math.min(ground, lakeLevel(world, lake)) - r.depth * TUNE.pebbleCut); // pebble: a quarter of the head's depth
+  r.via.set(lake, { cell, e: Math.max(0, Math.min(ground - lip, outletFloor(world, lake, cell))), w: widthOf(r), born: world.tick, at: Math.max(0, r.path.length - 1) });
   r.lakes++;
   // Joining a lake adds its water to yours at once, then keeps flowing.
   // A full lake's surge comes off the brim: it doesn't lower the lake (a lake
@@ -1538,13 +2479,27 @@ function joinLake(world, r, lake, cell) {
   world.events.push({ type: 'join', lake, river: r.idx, gain: take, tick: world.tick });
 }
 
+// A skill's cooldown, shortened 0.1% per 10k L of lake water the river has taken in (owner, 2026-11-09).
+export function coolOf(r, ticks) {
+  const k = Math.max(TUNE.lakeCoolMin, 1 - TUNE.lakeCoolPer * (r.lakeTaken ?? 0) / TUNE.lakeCoolLitres);
+  return Math.max(1, Math.round(ticks * k));
+}
+
 function grow(r, litres) {
   r.volume += litres;
-  r.size = sizeOf(r.volume);
+  if (!(r.volume <= (r.peak ?? 0))) r.peak = r.volume; // the most it has held: sets its knockout floor
+  r.size = sizeOf(r.volume) + (r.boost > 0 ? TUNE.gougeGrow : 0); // (a Gouge boost adds size while it lasts)
 }
 
 function afterMove(world, r) {
   const here = cellIndex(world.terrain, r.x, r.z);
+  // Flowing under a low rain cloud: its water is yours (first come).
+  for (const c of predicting ? [] : skyClouds(world)) {
+    if (!c.low || c.taken >= 0 || (c.x - r.x) ** 2 + (c.z - r.z) ** 2 > TUNE.cloudRadius ** 2) continue;
+    c.taken = r.idx;
+    grow(r, c.water);
+    world.events.push({ type: 'cloud', river: r.idx, amount: c.water, cloud: c.id, tick: world.tick });
+  }
   if (world.lava[here]) {
     // Boiling off: water and speed, but lava alone never knocks a river out.
     const floor = TUNE.floor * TUNE.startVolume * TUNE.steamFloor;
@@ -1568,11 +2523,114 @@ function afterMove(world, r) {
   const last = r.path[r.path.length - 1];
   const lx = r.x - last.x, lz = r.z - last.z;
   if (lx * lx + lz * lz >= (world.terrain.cell * 0.75) ** 2) pushPathPoint(world, r);
-  if (world.terrain.filled[cellIndex(world.terrain, r.x, r.z)] <= SEA_LEVEL) {
+  const kEnd = cellIndex(world.terrain, r.x, r.z);
+  if (world.terrain.filled[kEnd] <= SEA_LEVEL && world.beach[kEnd]) {
+    (world.water ??= { pumped: 0, sky: 0, ground: 0, sea: 0 }).sea += r.volume; // its water joins the sea
     r.finished = true;
     r.finishTick = world.tick;
     pushPathPoint(world, r);
   }
+}
+
+// The one finish: the stretch of coast where the slope's axis meets the sea,
+// beachRadius either side. beach marks its sea cells, beachLand the shore cells
+// behind them (drawn as the finish), seaNext is each sea cell's step toward it,
+// and toBeach the shortest route water can take there (HUD, standings, bots).
+function finishBeach(t) {
+  const n = t.size, f = t.filled, cell = (x, z) => cellIndex(t, x, z);
+  let px = 0, pz = 0;
+  for (let s = 0; s < t.worldSize; s += t.cell * 0.5) {
+    const x = t.axis.x * s, z = t.axis.y * s;
+    if (f[cell(x, z)] <= SEA_LEVEL) { px = x; pz = z; break; }
+  }
+  const beach = new Uint8Array(n * n), beachLand = [];
+  const R2 = TUNE.beachRadius * TUNE.beachRadius;
+  const pos = (k) => [((k % n) / (n - 1) - 0.5) * t.worldSize, (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize];
+  for (let k = 0; k < n * n; k++) {
+    const [x, z] = pos(k), d2 = (x - px) ** 2 + (z - pz) ** 2;
+    if (d2 > (TUNE.beachRadius + 1500) ** 2) continue;
+    if (f[k] <= SEA_LEVEL) { if (d2 <= R2) beach[k] = 1; continue; }
+    if (d2 > R2) continue;
+    const kx = k % n, ky = (k - kx) / n;
+    let shore = false;
+    for (let dy = -1; dy <= 1 && !shore; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = kx + dx, y = ky + dy;
+      if (x >= 0 && y >= 0 && x < n && y < n && f[y * n + x] <= SEA_LEVEL) { shore = true; break; }
+    }
+    if (shore) beachLand.push(k);
+  }
+  // Sea current: breadth-first over sea cells from the beach.
+  const seaNext = new Int32Array(n * n).fill(-1), seen = new Uint8Array(n * n), queue = [];
+  for (let k = 0; k < n * n; k++) if (beach[k]) { seen[k] = 1; queue.push(k); }
+  for (let q = 0; q < queue.length; q++) {
+    const a = queue[q], ax = a % n, ay = (a - ax) / n;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = ax + dx, y = ay + dy, b = y * n + x;
+      if ((!dx && !dy) || x < 0 || y < 0 || x >= n || y >= n || seen[b] || f[b] > SEA_LEVEL) continue;
+      seen[b] = 1; seaNext[b] = a; queue.push(b);
+    }
+  }
+  return { beach, beachLand, beachAt: { x: px, z: pz }, seaNext, toBeach: descentDistance(t, beach) };
+}
+
+// Summit Rush: the whole sea is the finish. beachLand marks where the course meets it (the breaches' mouths).
+function anySea(t) {
+  const n = t.size, f = t.filled, beach = new Uint8Array(n * n), beachLand = [];
+  for (let k = 0; k < n * n; k++) if (f[k] <= SEA_LEVEL) beach[k] = 1;
+  for (let k = 0; k < n * n; k++) {
+    if (beach[k] || !t.mask[k]) continue;
+    const kx = k % n, ky = (k - kx) / n;
+    if ((kx > 0 && beach[k - 1]) || (kx < n - 1 && beach[k + 1]) || (ky > 0 && beach[k - n]) || (ky < n - 1 && beach[k + n])) beachLand.push(k);
+  }
+  return { beach, beachLand, beachAt: { x: t.centre.x, z: t.centre.z }, seaNext: new Int32Array(n * n).fill(-1), toBeach: descentDistance(t, beach) };
+}
+
+function seaCurrent(world, r, k) {
+  const t = world.terrain, n = t.size;
+  if (t.filled[k] <= SEA_LEVEL) r.seaCell = k;
+  let to = k;
+  for (let i = 0; i < 3 && world.seaNext[to] >= 0; i++) to = world.seaNext[to];
+  const tx = ((to % n) / (n - 1) - 0.5) * t.worldSize - r.x, tz = (Math.floor(to / n) / (n - 1) - 0.5) * t.worldSize - r.z;
+  const tl = Math.sqrt(tx * tx + tz * tz);
+  if (!r.offCourse) { r.offCourse = true; world.events.push({ type: 'offcourse', river: r.idx, tick: world.tick }); }
+  r.speed = TUNE.seaCurrent;
+  r.depth = depthOf(r);
+  if (tl < 1e-6) return;
+  // (The current moves the water; the heading stays the player's.)
+  const step = Math.min(tl, r.speed * DT);
+  moveTo(world, r, r.x + (tx / tl) * step, r.z + (tz / tl) * step);
+  afterMove(world, r);
+}
+
+// The route preview: run the real movement rules on a copy of a river for
+// `ticks`, holding the stick still, against a ghost of the world that keeps
+// its own events, digs and clock, so nothing shared changes (no ground worn,
+// no cloud taken). Rivals, pulses and weather don't move in the preview.
+// Returns [{ x, z, speed, kind }] with kind 'run' | 'slow' | 'route' | 'stuck'.
+let predicting = false;
+export function predictPath(world, r, ticks = 120, every = 4) {
+  if (!isRacing(r) || r.dropping) return [];
+  const ghost = Object.create(world);
+  Object.assign(ghost, { events: [], digs: [], dirty: [], tick: world.tick });
+  const g = {
+    ...r, path: r.path.slice(-2), via: new Map(r.via), feeds: new Map(), pulses: [], lakeFeeds: new Map(),
+    exitPath: r.exitPath ? r.exitPath.slice() : null,
+  };
+  const out = [];
+  predicting = true;
+  try {
+    for (let i = 0; i < ticks && isRacing(g); i++) {
+      moveRiver(ghost, g, { s: 0, f: 0, k: 0 });
+      ghost.tick++;
+      if (i % every === every - 1) {
+        // A rival's live channel under this point: its depth against what this river's head will be (the preview's markers).
+        const k = cellIndex(world.terrain, g.x, g.z), o = world.owner[k];
+        const cross = o >= 0 && o !== r.idx && isLive(world, k) && world.carve[k] > TUNE.contactDepth ? { o, theirs: world.carve[k], mine: depthOf(g) } : null;
+        out.push({ x: g.x, z: g.z, speed: g.speed, cross, kind: g.stuck || g.filling ? 'stuck' : g.route !== null || g.exit >= 0 ? 'route' : g.speed < TUNE.climbSpeed ? 'slow' : 'run' });
+      }
+    }
+  } finally { predicting = false; }
+  return out;
 }
 
 export function cellIndex(t, wx, wz) {
@@ -1596,7 +2654,21 @@ function pushPathPoint(world, r) {
   world.digs.push({ r, x: r.x, z: r.z, width, depth, bed });
 }
 
+function deepenChannels(world) {
+  if (!world.deepen?.length) return;
+  const t = world.terrain;
+  for (const r of world.deepen.sort(byId)) {
+    for (let k = 0; k < world.carve.length; k++) {
+      if (world.owner[k] !== r.idx || !(world.carve[k] > 0) || onRock(world, k)) continue;
+      const v = Math.min(world.carve[k] * (1 + TUNE.gougeDeepen), Math.max(0, t.height[k] + world.rock[k] - SEA_LEVEL - 0.5)); // never below the sea
+      if (v > world.carve[k]) { world.carve[k] = v; world.dirty.push(k); }
+    }
+  }
+  world.deepen.length = 0;
+}
+
 function applyDigs(world) {
+  deepenChannels(world);
   const digs = world.digs.sort((a, b) => byId(a.r, b.r));
   world.digs = [];
   for (const d of digs) dig(world, d);
@@ -1605,6 +2677,7 @@ function applyDigs(world) {
 function dig(world, { r, x: px, z: pz, width, depth, bed }) {
   const t = world.terrain, n = t.size, cell = t.cell;
   const rad = width / 2, feather = cell * 0.6;
+  let felled = 0, cells = 0; // trees knocked down here, of the cells the head covers
   const gx = (px / t.worldSize + 0.5) * (n - 1), gy = (pz / t.worldSize + 0.5) * (n - 1);
   const reach = Math.ceil((rad + feather) / cell);
   const cx = Math.round(gx), cy = Math.round(gy);
@@ -1616,13 +2689,15 @@ function dig(world, { r, x: px, z: pz, width, depth, bed }) {
       const d = Math.sqrt(ddx * ddx + ddy * ddy);
       if (d > rad + feather) continue;
       const k = y * n + x;
+      cells++;
       const ground = t.filled[k];
       if (ground <= SEA_LEVEL) continue;
       if (underWater(world, k)) continue; // rivers run over lakes, not through their beds: only banks erode
       if (world.trees[k]) {
         // A big river knocks the trees flat; a small one's water stops at them.
-        if (r.size < TUNE.treeBreak) continue;
+        if (!breaksTrees(r)) continue;
         fell(world, k);
+        felled++;
       }
       if (world.lava[k]) {
         // Water meets lava: it cools into rock instead of being dug.
@@ -1644,6 +2719,8 @@ function dig(world, { r, x: px, z: pz, width, depth, bed }) {
       if (world.owner[k] === r.idx && want > TUNE.contactDepth) world.dugAt[k] = world.tick;
     }
   }
+  // Ploughing through forest costs speed by the share of the head's footprint that was trees, less for more water.
+  if (felled && !predicting) r.speed *= 1 - (TUNE.treeCost * (r.speed * DT / 100) * Math.min(1, felled / Math.max(1, cells))) / Math.max(1, r.size);
 }
 
 // A stuck river wears away the ground the way it's pushing: a strip as wide
@@ -1651,7 +2728,8 @@ function dig(world, { r, x: px, z: pz, width, depth, bed }) {
 // down toward its pool's level (never below the sea). Its own spot isn't worn:
 // that would only sink it deeper. Worn ground is lower for everyone (it's the
 // land, not a channel), so in time the head breaks through where it's aimed.
-function wearAhead(world, r) {
+function wearAhead(world, r, amount = TUNE.stuckWear, most = TUNE.stuckWearMax) {
+  if (predicting) return; // a preview never touches the ground
   const t = world.terrain, n = t.size, floor = r.low - TUNE.climb;
   const half = Math.max(t.cell * 0.6, widthOf(r) / 2), seen = new Set([cellIndex(t, r.x, r.z)]);
   for (let i = 1; i <= TUNE.stuckWearCells; i++) {
@@ -1663,8 +2741,10 @@ function wearAhead(world, r) {
       if (world.lakeOf[k] >= 0 || t.filled[k] <= SEA_LEVEL) continue;
       const ground = t.filled[k] + world.rock[k];
       if (ground <= floor) continue;
-      const wear = Math.min(ground - floor, TUNE.stuckWear * r.size * strength);
-      const lowest = Math.max(-TUNE.stuckWearMax, SEA_LEVEL + 0.5 - t.filled[k]);
+      // A ridge is pebble under turf: past its turf it wears at pebbleWear of the rate.
+      const worn = -world.rock[k], pebble = t.ridge?.[k] > 0 && worn >= t.ridgeTurf && worn < t.ridge[k];
+      const wear = Math.min(ground - floor, amount * r.size * strength * (pebble ? TUNE.pebbleWear : 1));
+      const lowest = Math.max(-most, SEA_LEVEL + 0.5 - t.filled[k]);
       const was = world.rock[k], now = Math.max(lowest, was - wear);
       if (now >= was) continue;
       world.rock[k] = now;
@@ -1687,11 +2767,13 @@ function sampleFilled(t, wx, wz) {
 // Shortest distance from each cell to the sea along any route water can flow
 // (each step at most TUNE.climb uphill on the filled surface). A steered river
 // can cut across the fill tree, so fair spawns must be measured by this.
-export function descentDistance(t) {
+// goal: a cell mask to measure to (the finish beach); without one, any sea.
+// Toward a goal, open sea is passable (the current carries a river along it).
+export function descentDistance(t, goal = null) {
   const n = t.size, f = t.filled;
   const dist = new Float64Array(n * n).fill(Infinity);
   const heap = new MinHeap(n * 4);
-  for (let i = 0; i < n * n; i++) if (f[i] <= SEA_LEVEL) { dist[i] = 0; heap.push(0, i); }
+  for (let i = 0; i < n * n; i++) if (goal ? goal[i] : f[i] <= SEA_LEVEL) { dist[i] = 0; heap.push(0, i); }
   while (heap.size) {
     const a = heap.pop(), da = dist[a];
     const ax = a % n, ay = (a - ax) / n;
@@ -1700,12 +2782,12 @@ export function descentDistance(t) {
       const x = ax + dx, y = ay + dy;
       if (x < 0 || y < 0 || x >= n || y >= n) continue;
       const b = y * n + x;
-      if (f[b] <= SEA_LEVEL || f[a] > f[b] + TUNE.climb) continue; // water can't flow b -> a
+      if ((!goal && f[b] <= SEA_LEVEL) || f[a] > f[b] + TUNE.climb) continue; // water can't flow b -> a
       const d = da + t.cell * (dx && dy ? 1.4142135623730951 : 1);
       if (d < dist[b]) { dist[b] = d; heap.push(d, b); }
     }
   }
-  return Float32Array.from(dist, (d) => (Number.isFinite(d) ? d : 0));
+  return Float32Array.from(dist, (d) => (Number.isFinite(d) ? d : goal ? 1e9 : 0));
 }
 
 // Remaining downhill distance to the sea from every cell (static, ignores carving).
@@ -1735,9 +2817,529 @@ export function riverFingerprint(world) {
   let h = 0x811c9dc5;
   const mix = (v) => { h = Math.imul(h ^ (v | 0), 0x01000193); };
   mix(world.tick);
+  // The ground too (worn rock, carved channels): a desync off every river's
+  // path would otherwise never show (Brain: it went unseen for 2,000+ ticks).
+  let g = 0;
+  for (let k = 0; k < world.rock.length; k++) {
+    const v = Math.round(world.rock[k] * 64) ^ Math.round(world.carve[k] * 64);
+    if (v) g = Math.imul(g ^ v ^ k, 0x01000193);
+  }
+  mix(g);
   for (const r of [...world.rivers].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     mix(Math.round(r.x * 100)); mix(Math.round(r.z * 100)); mix(r.finishTick); mix(r.path.length); mix(Math.round(r.volume));
-    mix(r.out ? r.out.tick : -1); mix(r.pooled); mix(r.via.size);
+    mix(r.out ? r.out.tick : -1); mix(r.pooled); mix(r.via.size); mix(r.gougeT); mix(r.gougeAt); mix(r.boost); mix(r.surgeT ?? -1); mix(r.surgeAt ?? 0); mix((r.surgeOn ? 1 : 0) + (r.gougeOn ? 2 : 0));
   }
   return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+// ---- The Landslide (Training: the test map for a living mountain) ----
+// A slope across the valley comes down as the leader nears it and dams the valley; water backs up behind it
+// (backflooding) until the dam breaks, by rivers wearing through its crest or by the pond overtopping it; then
+// the pond goes down the valley as one flood wave, and every river the wave passes rides it. Rivers held at
+// the dam when it breaks ride it furthest (bs flood-107: a landslide dam floods upstream when it forms and
+// downstream when it fails). The dam is ordinary rock on world.rock, so it is shared in lockstep, rivers wear
+// it as they wear any rise, and the client draws it like cooled lava.
+export const SLIDE = {
+  at: 0.55, // where the rings' lakes are measured from (share of the course); the slope itself is placed ahead of the leader
+  ahead: 7000, // metres of course ahead of the leader (or world.slideFocus) where the slope comes down: the warning and the fall land in front of it
+  // The trigger (owner, 2026-11-16): dry basins spread over the course above the dam. Rivers fill them as they fill
+  // any lake, the water seeps into the hill, and once the basins together hold enough the slope gives way (water in
+  // a slope is a main driver of landslides, bs flood-113). Several rivers, several spots; no timer.
+  basins: 6, // lakes above the dam that feed the hill
+  need: 4, // lakes that must have been reached (two-thirds of them where a map has fewer than six) to bring it down (owner, 2026-11-16: four of six)
+  // The lakes are ordinary lakes, 90% full, and the first river into one latches it (owner, 2026-11-16): filling them
+  // by pulses failed, as rivers left a lake before it filled and either lost their pulses to it or stopped filling it.
+  start: 0.9,
+  basinFrom: 1500, basinTo: 12000, // metres of route above the dam they lie between
+  // Once enough lakes are reached the hill gives way by the water above it, not a timer (owner, 2026-11-16): every tick
+  // it takes in the volume of every river still upstream of the dam, and comes down once it has taken hillLoad. Eight
+  // rivers of 700k bring it down in about 5 s; a lone small river takes about a minute.
+  // A full field now takes 8-12 s (it was 6e8, about 4.5 s: owner 2026-11-16, the slide triggered too quickly
+  // to get clear of it; a hazard is fair when its warning gives time to see it and act).
+  hillLoad: 2.4e9, // at the standard field of 20 (scaled by fieldShare): about 10-12 s of warning at any field size
+  field: 20, // the standard field the slide's numbers are set for
+  maxCap: 12e6, // litres: the most (a 24M hollow doubled for 40 rivers took 21 s to fill)
+  minCap: 6e6, // litres: the least a basin holds at the standard field (a 1M hollow burst in a second)
+  faceReach: 6000, // metres out either side of the valley searched for the face the rock breaks from
+  slopeLong: 2500, // metres along the valley the cracked slope runs (it marks itself across the whole stretch)
+  // The slide itself: blocks break off the scar and fall, bounce and roll down the real ground (bs flood-116),
+  // and where each stops it piles up; the piles are the dam (a hummocky tongue that runs up the far wall, flood-117).
+  blocks: 120,
+  release: 110, // ticks over which the scar lets go, top first: with the blocks travelling, the slope comes down over about 11 s, not at once (owner)
+  grav: 300, // m/s2 along the slope: game time (rivers run 300 m/s), so the slide crosses a wide floor in about 5 s
+  rest: 10, // m/s: a block on gentle ground slower than this stops
+  maxTicks: 140, // a block still moving after 7 s stops where it is
+  trail: 0.12, // share of a pile a moving block leaves every 3 ticks along its path on the floor
+  pile: 34, // metres of rock a stopped block leaves at its middle...
+  pileR: 230, // ...falling to nothing this far out
+  cap: 170, // metres: piles add up to at most this
+  // The pond and the burst (flood-113: a landslide dam fails by overtopping at its lowest point, when the inflow has
+  // filled it): the pond fills with the water held rivers pour in; it bursts when it reaches the crest's low point,
+  // or when rivers pressing the low point wash it down near the valley floor.
+  // The basin (owner, 2026-11-16): the real hollow behind the dam, every connected cell upstream below the dam's low
+  // point, holding pondPerCell litres per metre of depth (a lake holds 25k a cell). It fills only with water: the
+  // pulses of rivers whose heads are trapped in it, and the pulses of rivers already past the dam, whose channels the
+  // debris cut (their water stops at the dam). It breaks only when full; wearing the crest no longer breaks it.
+  pondPerCell: 300,
+  // The valley's own inflow (owner 2026-11-16: the basin filled too slowly; a landslide lake fills at its volume over
+  // the inflow, as Baige 2018 filled 2.9e8 m3 in two days at 1,680 m3/s): once the dam closes, the latched lakes above it drain down the valley into the basin
+  // at the rate that fills it in fillSeconds, down to lakeKeep of their brim; trapped rivers' pulses come on top.
+  // Before, only pulses filled it, so the fewer rivers it held the longer they sat (two trapped waited 40 s). The
+  // basin keeps the hollow's real size (300 a cell-metre; 120 was tried to fill it faster by shrinking it instead).
+  fillSeconds: 12,
+  lakeKeep: 0.3,
+  pondArea: 2500, // metres of the drawn pond plane above the dam (the client's sheet, clipped by the valley sides)
+  pondCells: 900, // the basin is at most this many cells, nearest the dam first (a wide floor ran to 3,000 and took minutes)
+  cutRock: 15, // metres of debris over a channel that cut it
+  // Where the blocks stop the debris closes the valley as one straight wall across it (bs flood-111: a wall laid across
+  // the valley's own direction; the blocks alone left gaps, so the low point was a gap 5-15 m high and nothing held).
+  damHeight: 110, // metres above the floor
+  saddle: 0.7, // the crest's seeded low point stands this share of the height
+  damHalf: 350, // metres either side of the line it covers, tapering off
+  breachR: 300, // metres either side of the low point that wash out when it bursts; the rest stays and narrows the river
+  burstTicks: 16, // the breach opens in 0.8 s
+  rubble: 6, // metres of debris the outburst leaves across the rest of the floor
+  // The burst (owner, 2026-11-16): it carries every river behind the dam at carry times top speed for the whole
+  // wave, and the wave runs at that speed so they stay on it; a river ahead that the front reaches gets a free Gouge.
+  carry: 1.5,
+  waveSpeed: 360, // m/s down the route: carry times top speed (240)
+  waveTicks: 200, // the wave runs 10 s (about 8 km)
+  waveBand: 700, // metres behind the front that still catch it
+  rideFromPond: 1.4, // a river that waited in the basin takes this much more of its water
+  gift: 0.25, // of the start volume: the most of the pond's water each rider takes with it
+  // The burst is the basin's own water and goes into the systems below (closed loop, owner 2026-11-16; bs flood-124:
+  // lakes below store an outburst, channels carry it): riders take their share, each lake the front reaches fills
+  // to its brim and a little over (it spills), each channel it crosses is fed there; what is left reaches the sea.
+  channelShare: 0.08, // of what the wave still carries, fed into each channel it crosses
+  spill: 1.05, // a lake the wave reaches fills to this share of its brim, so it spills
+};
+
+const wxOf = (t, k) => ((k % t.size) / (t.size - 1) - 0.5) * t.worldSize, wzOf = (t, k) => (Math.floor(k / t.size) / (t.size - 1) - 0.5) * t.worldSize;
+function makeSlide(world) {
+  const t = world.terrain, n = t.size, along = t.along;
+  if (!along) return null;
+  const s = { state: 'armed', tick: 0, placed: 0, by: -1, target: -1, wet: 0, level: 0, pondVol: 0, front: 0, rode: new Set(), blocks: [], saddle: null };
+  // Where the slope stands is chosen when it is set off, ahead of the leader (placeSlide, owner 2026-11-17: it came
+  // down after the leaders had passed and felt like something that happens, not a mechanic); this first spot only
+  // sets which lakes above it carry the rings.
+  if (!placeSlide(world, s, SLIDE.at, SLIDE.at - 0.2, SLIDE.at + 0.2)) return null;
+  const W = t.worldSize, wx = (k) => ((k % n) / (n - 1) - 0.5) * W, wz = (k) => (Math.floor(k / n) / (n - 1) - 0.5) * W;
+  const r = stream(t.seed, 'slide'); r();
+  // The basins: mid-size lakes above the dam, emptied; spread out (no two within 1.5 km).
+  const basins = [];
+  const reachHere = s.reach;
+  const cand = world.lakes.filter((l) => l.cells >= TUNE.basinMinCells && l.cells <= TUNE.basinMaxCells && world.lakeOutlet[l.id] >= 0).map((l) => {
+    let x = 0, z = 0, k0 = -1, nn = 0;
+    for (let k = 0; k < n * n; k++) if (world.lakeOf[k] === l.id) { x += wx(k); z += wz(k); nn++; if (k0 < 0) k0 = k; }
+    return { id: l.id, x: x / nn, z: z / nn, at: world.toBeach[k0] };
+  }).filter((b) => b.at > reachHere + SLIDE.basinFrom && b.at < reachHere + SLIDE.basinTo);
+  while (basins.length < SLIDE.basins && cand.length) {
+    const b = cand.splice(Math.floor(r() * cand.length), 1)[0];
+    if (basins.some((o) => Math.hypot(o.x - b.x, o.z - b.z) < 1500)) continue;
+    basins.push(b); world.lakeVol[b.id] = world.lakeCap[b.id] * SLIDE.start;
+  }
+  s.basins = basins; s.seepCap = basins.reduce((a, b) => a + world.lakeCap[b.id], 0); s.seedR = r() * 1e9;
+  return s;
+}
+
+// Course centres, once per map: the middle of the valley at each share of the course (0 at the top, 1 at the sea).
+function slideCentres(world) {
+  const t = world.terrain, n = t.size, along = t.along, len = t.long * t.worldSize, W = t.worldSize, step = 0.005;
+  const sums = new Map(), half = (t.cell * 0.6) / len;
+  for (let k = 0; k < n * n; k++) {
+    if (!t.mask[k]) continue;
+    const x = ((k % n) / (n - 1) - 0.5) * W, z = (Math.floor(k / n) / (n - 1) - 0.5) * W;
+    for (let i = Math.ceil((along[k] - half) / step); i * step <= along[k] + half; i++) {
+      const o = sums.get(i) ?? { x: 0, z: 0, m: 0 }; o.x += x; o.z += z; o.m++; sums.set(i, o);
+    }
+  }
+  return { step, sums }; // plain data: the world is copied to workers, and a function cannot be
+}
+const centreAt = (cs, a) => { const o = cs.sums.get(Math.round(a / cs.step)); return o?.m ? { x: o.x / o.m, z: o.z / o.m } : null; };
+
+// Put the slope on the highest steep face beside the valley between shares lo and hi of the course, nearest a0.
+// want: metres from the sea by water the slope should stand at (the leader's, less SLIDE.ahead): faces are then scored
+// by how near they stand to it along the route, and none may stand nearer the leader than want + 1 km.
+function placeSlide(world, s, a0, lo, hi, want) {
+  const t = world.terrain;
+  const cs = (world.slideCentres ??= slideCentres(world)), centre = (a) => centreAt(cs, a), step = cs.step;
+  const ground = (x, z) => sampleFilled(t, x, z);
+  // The face the rock breaks from, out one side of the valley: the toe where the ground starts to rise, the scar at the
+  // top of the steepest stretch (rockfall starts where the slope is steepest, the cliffs of a map's slope
+  // distribution: Loye et al. 2009). The relief is how far the scar stands above the floor.
+  const face = (c, px, pz) => {
+    const floor = ground(c.x, c.z), g = [];
+    for (let d = 0; d <= SLIDE.faceReach; d += 100) {
+      const k = cellIndex(t, c.x + px * d, c.z + pz * d);
+      if (!t.mask[k] || t.filled[k] <= SEA_LEVEL) break;
+      const h = ground(c.x + px * d, c.z + pz * d);
+      if (d > 1000 && h < floor - 50) break; // over a ridge into the next valley
+      g.push(h);
+    }
+    let best = 0, top = 0;
+    for (let i = 1; i + 5 < g.length; i++) if (g[i + 5] - g[i] > best) { best = g[i + 5] - g[i]; top = i + 5; }
+    if (best <= 0) return null;
+    while (top + 1 < g.length && g[top + 1] - g[top] > best / 10) top++; // on up the face while it still climbs
+    let toe = top - 5;
+    while (toe > 1 && g[toe - 1] > floor + 40 && g[toe - 1] < g[toe]) toe--; // down the face to its foot
+    return { toe: toe * 100, scar: top * 100, relief: g[top] - floor };
+  };
+  // Where: the valley's own direction there (it winds), a spot in the window with no lake across it, beside the highest
+  // face either side (owner, 2026-11-16: the rocks fall from the slopes; on wide floors the old search found no slope
+  // within 4 km and broke the rock off the middle of the valley).
+  let site = null;
+  for (let i = Math.ceil(Math.max(0.05, lo) / step); i * step <= Math.min(0.97, hi) + 1e-9; i++) {
+    const a = i * step, c = centre(a), p = centre(a - 0.01), q = centre(a + 0.01);
+    if (!c || !p || !q) continue;
+    let dx = q.x - p.x, dz = q.z - p.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    let wet = false;
+    // No lake on the line itself, near the valley's middle (within 2.5 km either side ruled out nearly every spot on
+    // the lake-filled ski course; the wall is laid across whatever floor it meets).
+    for (let o = -200; o <= 200 && !wet; o += 100) for (let sd = -700; sd <= 700 && !wet; sd += 100) if (world.lakeOf[cellIndex(t, c.x + dx * o - dz * sd, c.z + dz * o + dx * sd)] >= 0) wet = true;
+    if (wet) continue;
+    for (const from of [-1, 1]) {
+      const f = face(c, -dz * from, dx * from);
+      if (!f) continue;
+      const at = world.toBeach[cellIndex(t, c.x, c.z)];
+      if (want != null && !(at <= want + 1000)) continue;
+      // Height traded for staying near the planned spot: 100 m of relief for each 300 m off it.
+      const score = f.relief - (want != null ? Math.abs(at - want) / 3 : Math.abs(a - a0) * 4000);
+      if (!site || score > site.score) site = { c, dx, dz, from, score, ...f };
+    }
+  }
+  if (!site) return false;
+  const { c, dx, dz, from, toe, scar } = site;
+  const px = -dz * from, pz = dx * from; // across the valley, toward the slope
+  let d = 0, m = 0;
+  for (let o = -t.cell; o <= t.cell; o += t.cell) for (let sd = -1500; sd <= 1500; sd += 100) { const k = cellIndex(t, c.x + dx * o - dz * sd, c.z + dz * o + dx * sd); if (t.mask[k] && world.toBeach[k] < 1e8) { d += world.toBeach[k]; m++; } }
+  // The floor just above it, where the pond starts.
+  let base = Infinity;
+  for (let sd = -1500; sd <= 1500; sd += 100) base = Math.min(base, ground(c.x - dx * 400 - dz * sd, c.z - dz * 400 + dx * sd));
+  Object.assign(s, { x: c.x, z: c.z, axis: { x: dx, z: dz }, across: { x: px, z: pz }, from, base, scarAt: scar, toeAt: toe,
+    toe: { x: c.x + px * toe, z: c.z + pz * toe }, scar: { x: c.x + px * scar, z: c.z + pz * scar },
+    reach: m ? d / m : world.toBeach[cellIndex(t, c.x, c.z)], damCells: null, span: null });
+  return true;
+}
+
+// The blocks, from the scar: a patch along the valley side, top first; sizes and friction seeded.
+function releaseBlocks(world, s) {
+  const t = world.terrain, r = stream(t.seed, `slide-blocks:${s.seedR | 0}`), ax = s.axis.x, az = s.axis.z, px = s.across.x, pz = s.across.z;
+  for (let i = 0; i < SLIDE.blocks; i++) {
+    const along = (r() - 0.5) * 900, up = -r() * 0.5 * (s.scarAt - s.toeAt); // from the scar down the upper half of the face
+    const x = s.scar.x + ax * along + px * up, z = s.scar.z + az * along + pz * up;
+    s.blocks.push({ x, z, y: sampleFilled(t, x, z) + 20, vx: -px * 260, vz: -pz * 260, vy: 0, size: 25 + r() * r() * 70, mu: 0.03 + r() * 0.17, at: 0, moving: true, air: false });
+  }
+  // Top first: the higher a block sits, the sooner it goes.
+  s.blocks.sort((a, b) => b.y - a.y).forEach((b, i) => { b.at = Math.round((i / s.blocks.length) * SLIDE.release); });
+}
+
+// One tick of the blocks. On the ground a block is pushed down the slope and slowed by friction; on steep ground it
+// bounces (most of its speed goes in each impact), on gentle ground it rolls; it stops when slow on gentle ground,
+// and its pile goes on world.rock, so the dam grows where the debris comes to rest. Ground here is the
+// starting terrain plus rock already piled (so blocks ride up on earlier ones), not rivers' channels.
+function stepBlocks(world, s, age) {
+  const t = world.terrain, g = SLIDE.grav, n = t.size;
+  // The ground between cells, not cell by cell: read per cell, a slope is flat inside each 100 m cell and a block
+  // stopped dead on the valley side (owner, 2026-11-14: the rocks only made dust on the cliff).
+  const h = (x, z) => {
+    const gx = Math.min(n - 1.001, Math.max(0, (x / t.worldSize + 0.5) * (n - 1))), gy = Math.min(n - 1.001, Math.max(0, (z / t.worldSize + 0.5) * (n - 1)));
+    const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0, k = y0 * n + x0, v = (j) => t.filled[j] + world.rock[j];
+    return (v(k) * (1 - fx) + v(k + 1) * fx) * (1 - fy) + (v(k + n) * (1 - fx) + v(k + n + 1) * fx) * fy;
+  };
+  let moving = 0;
+  for (const b of s.blocks) {
+    if (!b.moving || age < b.at) { if (b.moving) moving++; continue; }
+    moving++;
+    const e = t.cell, gx = (h(b.x + e, b.z) - h(b.x - e, b.z)) / (2 * e), gz = (h(b.x, b.z + e) - h(b.x, b.z - e)) / (2 * e), steep = Math.hypot(gx, gz);
+    const floorY = h(b.x, b.z);
+    if (b.air) {
+      b.vy -= g * DT;
+      b.y += b.vy * DT;
+      if (b.y <= floorY) { b.y = floorY; b.air = false; b.vx *= 0.4; b.vz *= 0.4; b.vy = 0; } // an impact takes most of its speed
+    } else {
+      b.vx -= gx * g * DT; b.vz -= gz * g * DT;
+      const k = Math.max(0, 1 - b.mu * DT * (steep > 1 ? 0.5 : 1)); b.vx *= k; b.vz *= k;
+      // Steep ground throws it: a bounce, higher the faster and steeper.
+      if (steep > 1 && Math.hypot(b.vx, b.vz) > 40) { b.air = true; b.vy = Math.min(60, Math.hypot(b.vx, b.vz) * 0.35 * Math.min(2, steep - 0.5)); }
+    }
+    b.x += b.vx * DT; b.z += b.vz * DT;
+    if (!b.air) b.y = h(b.x, b.z);
+    // A rock avalanche flows as one mass and leaves debris all along its path (bs flood-117: a lobate tongue from
+    // the scar to where it stops), so the valley closes as the front crosses it, not only once the last block stops.
+    // Only on the floor: laid on the face, the trails of a hundred blocks stacked into a cone on the slope.
+    if (!b.air && (age + (b.size | 0)) % 3 === 0 && steep < 0.6 && floorY - Math.max(0, world.rock[cellIndex(t, b.x, b.z)]) < s.base + 60) settle(world, b, SLIDE.trail);
+    const speed = Math.hypot(b.vx, b.vz);
+    if ((!b.air && steep < 0.12 && speed < SLIDE.rest) || age - b.at > SLIDE.maxTicks || t.filled[cellIndex(t, b.x, b.z)] <= SEA_LEVEL) { b.moving = false; settle(world, b); }
+  }
+  return moving;
+}
+
+function settle(world, b, share = 1) {
+  const t = world.terrain, n = t.size, R = SLIDE.pileR * (0.7 + b.size / 100) * (share < 1 ? 0.7 : 1), H = SLIDE.pile * (0.6 + b.size / 60) * share;
+  const gx = (b.x / t.worldSize + 0.5) * (n - 1), gy = (b.z / t.worldSize + 0.5) * (n - 1), reach = Math.ceil(R / t.cell);
+  for (let y = Math.round(gy) - reach; y <= Math.round(gy) + reach; y++) for (let x = Math.round(gx) - reach; x <= Math.round(gx) + reach; x++) {
+    if (x < 1 || y < 1 || x >= n - 1 || y >= n - 1) continue;
+    const k = y * n + x, d = Math.hypot((x - gx) * t.cell, (y - gy) * t.cell);
+    if (d > R || world.lakeOf[k] >= 0 || t.filled[k] <= SEA_LEVEL) continue;
+    const add = H * (1 - (d / R) ** 2), now = Math.min(SLIDE.cap, Math.max(0, world.rock[k]) + add);
+    if (now > world.rock[k]) { world.treeRock[k] += now - world.rock[k]; world.rock[k] = now; world.dirty.push(k); }
+  }
+  if (share === 1) b.y = sampleFilled(t, b.x, b.z) + world.rock[cellIndex(t, b.x, b.z)];
+}
+
+// How far the valley floor runs either way along the dam line: out to where the ground stands above h.
+function floorSpan(world, s, h) {
+  const t = world.terrain, out = [0, 0];
+  for (const [i, dir] of [[0, -1], [1, 1]]) {
+    for (let sd = 0; sd <= 12000; sd += 100) {
+      const k = cellIndex(t, s.x + s.across.x * sd * dir, s.z + s.across.z * sd * dir);
+      out[i] = sd * dir;
+      if (t.filled[k] >= h || t.filled[k] <= SEA_LEVEL || !t.mask[k]) break;
+    }
+  }
+  return out;
+}
+// The dam: one straight wall across the floor with a seeded low saddle. damCells lists each cell and the rock it
+// ends with; closeDam(share) raises every cell to that share of it, so the wall grows as the blocks come to rest
+// (laid all at once when the last block stopped, it popped up out of nowhere).
+function damCells(world, s) {
+  const t = world.terrain, n = t.size, top = s.base + SLIDE.damHeight, low = s.base + SLIDE.damHeight * SLIDE.saddle;
+  const [from, to] = s.span = floorSpan(world, s, top);
+  const sad = from + (to - from) * (0.25 + 0.5 * ((s.seedR % 1000) / 1000)); // where along the crest the low point sits
+  const cells = [];
+  for (let k = 0; k < n * n; k++) {
+    if (t.filled[k] <= SEA_LEVEL) continue;
+    const x = ((k % n) / (n - 1) - 0.5) * t.worldSize - s.x, z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize - s.z;
+    const o = Math.abs(x * s.axis.x + z * s.axis.z), sd = x * s.across.x + z * s.across.z;
+    if (o > SLIDE.damHalf || sd < from - 200 || sd > to + 200) continue; // the whole floor, wall to wall (a lake on the line too)
+    const crest = low + (top - low) * Math.min(1, Math.abs(sd - sad) / 600), want = (crest - t.filled[k]) * (1 - (o / SLIDE.damHalf) ** 2);
+    if (want > 0) cells.push(k, want);
+  }
+  return cells;
+}
+function closeDam(world, s, share = 1) {
+  const c = (s.damCells ??= damCells(world, s));
+  for (let i = 0; i < c.length; i += 2) {
+    const k = c[i], want = c[i + 1] * share;
+    if (want > world.rock[k]) { world.treeRock[k] += want - world.rock[k]; world.rock[k] = want; world.dirty.push(k); }
+  }
+}
+
+// The dam's low point: across the valley along its line, the lowest top of the debris on the floor (where the pond
+// spills first). Only where debris lies: open ground beside it is valley wall or a gap water already runs through.
+function lowPoint(world, s) {
+  const t = world.terrain;
+  let best = null;
+  const [from, to] = s.span ?? [-3000, 3000];
+  for (let sd = from; sd <= to; sd += 100) {
+    let top = -Infinity, rock = 0, fx = 0, fz = 0;
+    for (let o = -500; o <= 500; o += 100) {
+      const x = s.x + s.axis.x * o + s.across.x * sd, z = s.z + s.axis.z * o + s.across.z * sd, k = cellIndex(t, x, z), v = t.filled[k] + world.rock[k];
+      if (v > top) { top = v; fx = x; fz = z; }
+      rock = Math.max(rock, world.rock[k]);
+    }
+    if (t.filled[cellIndex(t, fx, fz)] > s.base + 150) continue; // up the valley side (a gap in the debris on the floor counts: water runs through it)
+    if (!best || top < best.top) best = { top, x: fx, z: fz };
+  }
+  return best;
+}
+
+function slideStep(world) {
+  const s = world.slide, t = world.terrain;
+  if (!s || s.state === 'done') return;
+  const age = world.tick - s.tick, set = (state) => { s.state = state; s.tick = world.tick; world.events.push({ type: 'slide', phase: state, x: s.x, z: s.z, by: s.by, target: s.target, tick: world.tick }); };
+  if (s.state === 'armed') {
+    // Each basin filled once counts for good; enough of them and the slope gives way.
+    const need = Math.min(SLIDE.need, Math.ceil(s.basins.length * 2 / 3));
+    for (const b of s.basins) {
+      if (b.filled) continue;
+      const r = world.rivers.find((o) => isRacing(o) && !o.dropping && o.inLake === b.id); // the first river into it latches it
+      if (!r) continue;
+      b.filled = true; s.filled = (s.filled ?? 0) + 1;
+      const by = r.idx;
+      if (s.filled < need) world.events.push({ type: 'slide', phase: 'soaking', filled: s.filled, need, basin: b.id, x: b.x, z: b.z, by, tick: world.tick });
+      else s.by = by; // the last lake: this river sets the slope off
+    }
+    s.wet = need ? Math.min(1, (s.filled ?? 0) / need) : 1;
+    if (s.wet >= 1) {
+      // It comes down ahead of the leader (owner, 2026-11-17: placed on the map, it fell behind the leaders and was
+      // just something that happens): on the first steep face from SLIDE.ahead metres down the course from the
+      // leading river, so the warning and the fall land in front of it. Whoever reached the last lake rides the burst
+      // (a leader-targeting catch-up item should pay the one who used it, bs flood-141).
+      // Ahead of the river the race is watched from when there is one (world.slideFocus: the player in a solo race;
+      // owner, 2026-11-18: in 9th place they never saw the rocks, as the whole slide, crack to burst, took about 30 s
+      // 7 km ahead of the leader while 9th was 7-13 km further back). The leader otherwise (bot races, tools).
+      const t = world.terrain, len = t.long * t.worldSize;
+      let lead = null;
+      const focus = world.rivers.find((o) => o.id === world.slideFocus && isRacing(o) && !o.dropping);
+      if (focus) lead = focus;
+      else for (const o of world.rivers) if (isRacing(o) && !o.dropping && (!lead || world.toBeach[cellIndex(t, o.x, o.z)] < world.toBeach[cellIndex(t, lead.x, lead.z)])) lead = o;
+      if (lead) {
+        const a0 = t.along[cellIndex(t, lead.x, lead.z)], want = world.toBeach[cellIndex(t, lead.x, lead.z)] - SLIDE.ahead;
+        if (placeSlide(world, s, a0, a0, a0 + 0.35, want) || placeSlide(world, s, a0, a0, 0.97)) s.target = lead.idx;
+      }
+      s.placed = world.tick + 1;
+      // The load it takes to give way scales with the rivers above it, as fieldShare scales it with the field: placed
+      // ahead of a river near the back, one or two rivers above it took 40-157 s to bring it down and the river it
+      // was placed for had passed it (seeds 126 and 4, 2026-11-18).
+      let above = 0;
+      for (const o of world.rivers) if (isRacing(o) && !o.dropping && world.toBeach[cellIndex(t, o.x, o.z)] > s.reach) above++;
+      s.hold = Math.min(fieldShare(world), Math.max(1, above) / SLIDE.field);
+      set('cracking');
+    }
+    return;
+  }
+  if (s.state === 'cracking') {
+    // The hill gives way by the water above it: every river still upstream of the dam loads it with its volume.
+    let up = 0;
+    for (const r of world.rivers) if (isRacing(r) && !r.dropping && world.toBeach[cellIndex(t, r.x, r.z)] > s.reach) up += r.volume;
+    s.load = (s.load ?? 0) + up;
+    s.give = Math.min(1, s.load / (SLIDE.hillLoad * (s.hold ?? fieldShare(world))));
+    if (s.give >= 1 || !up) { releaseBlocks(world, s); set('falling'); }
+    return;
+  }
+  if (s.state === 'falling') {
+    const moving = stepBlocks(world, s, age);
+    // The wall grows with the share of blocks at rest, so the valley closes as the debris arrives.
+    const share = 1 - moving / Math.max(1, s.blocks.length);
+    if (moving && share > (s.damShare ?? 0) + 0.04) { s.damShare = share; closeDam(world, s, share); }
+    if (!moving) { closeDam(world, s); s.saddle = lowPoint(world, s); makeBasin(world, s); set('dammed'); }
+    return;
+  }
+  if (s.state === 'dammed') {
+    // The basin fills with the valley's inflow, the lakes above draining into it, and the water pulses pour into it
+    // (pulses()); full, it bursts at the low point.
+    if (s.cap && s.pondVol < s.cap) {
+      let want = Math.min(s.cap / (SLIDE.fillSeconds * TICK_HZ), s.cap - s.pondVol);
+      const feeders = s.basins.filter((b) => b.filled), spare = (b) => Math.max(0, world.lakeVol[b.id] - world.lakeCap[b.id] * SLIDE.lakeKeep);
+      const pool = feeders.reduce((a, b) => a + spare(b), 0);
+      if (pool > 0) for (const b of feeders) { const take = Math.min(spare(b), want * spare(b) / pool); world.lakeVol[b.id] -= take; s.pondVol += take; }
+    }
+    const lip = s.saddle ? Math.max(0, s.saddle.top - s.base) : 0;
+    s.level = s.cap ? Math.min(1, s.pondVol / s.cap) * lip : 0;
+    if (!s.cap || s.pondVol >= s.cap) {
+      s.breach = s.saddle ? { x: s.saddle.x, z: s.saddle.z } : { x: s.x, z: s.z };
+      s.cut = null; s.wave = s.pondVol; // the channels open again; the wave is the basin's water
+      for (const idx of Object.keys(s.cutLog ?? {}).map(Number).sort((a, b) => a - b)) {
+        const r = world.rivers[idx], e = s.cutLog[idx], left = Math.min(e.lost, s.wave);
+        if (!r || !isRacing(r) || left <= 0) continue;
+        s.wave -= left; r.damFeed = { at: e.at, per: e.lost / e.n, left, from: world.tick };
+        r.pulseAt = Math.min(r.pulseAt, world.tick + 1); // the first one leaves the dam now
+      }
+      set('burst'); s.front = s.reach; ridePond(world, s);
+      const by = world.rivers[s.by]; // whoever set it off rides it, wherever it is
+      if (by && isRacing(by) && !by.dropping && !s.rode.has(by.idx)) ride(world, s, by, SLIDE.rideFromPond);
+      s.lakesBelow = lakesBelow(world, s);
+    }
+    return;
+  }
+  // Bursting: the breach at the low point washes out; the rest of the debris stays and narrows the river (a rapid
+  // through the gap, slack water behind the remains: flood-118). The wave runs down the route.
+  if (age <= SLIDE.burstTicks) {
+    // The breach at the low point washes out; the outburst scours the rest of the dam down to low rubble across
+    // the whole floor (it stood 110 m high beside a 600 m gap, and rivers away from the gap sat behind it for a
+    // minute: 3 to 6 of 12 on seeds 43 and 99, 2026-11-16). The rubble stays as roughness (flood-118).
+    const n = t.size, b = s.breach, f = (age + 1) / (SLIDE.burstTicks + 1);
+    const [from, to] = s.span ?? [-3000, 3000];
+    const gx = (s.x / t.worldSize + 0.5) * (n - 1), gy = (s.z / t.worldSize + 0.5) * (n - 1);
+    const reach = Math.ceil((Math.max(Math.abs(from), Math.abs(to)) + SLIDE.damHalf + 400) / t.cell);
+    const bAt = (b.x - s.x) * s.across.x + (b.z - s.z) * s.across.z;
+    for (let y = Math.max(1, Math.round(gy) - reach); y <= Math.min(n - 2, Math.round(gy) + reach); y++) for (let x = Math.max(1, Math.round(gx) - reach); x <= Math.min(n - 2, Math.round(gx) + reach); x++) {
+      const k = y * n + x, was = world.rock[k];
+      if (was <= 0) continue;
+      const wxk = (x / (n - 1) - 0.5) * t.worldSize - s.x, wzk = (y / (n - 1) - 0.5) * t.worldSize - s.z;
+      const o = Math.abs(wxk * s.axis.x + wzk * s.axis.z), sd = wxk * s.across.x + wzk * s.across.z;
+      if (o > SLIDE.damHalf + 300 || sd < from - 400 || sd > to + 400) continue;
+      const keep = Math.abs(sd - bAt) <= SLIDE.breachR ? 0 : Math.min(was, SLIDE.rubble);
+      const now = was - (was - keep) * f;
+      if (now < was) { world.rock[k] = now; world.treeRock[k] += now - was; world.dirty.push(k); }
+    }
+    for (const bl of s.blocks) if (Math.abs((bl.x - s.x) * s.across.x + (bl.z - s.z) * s.across.z - bAt) < SLIDE.breachR) bl.gone = true;
+  }
+  s.level = Math.max(0, s.level * (1 - 1 / SLIDE.burstTicks));
+  s.front = s.reach - SLIDE.waveSpeed * age * DT;
+  const lo = s.front - 200, hi = s.front + SLIDE.waveBand;
+  for (const r of world.rivers) {
+    if (!isRacing(r) || r.dropping || s.wave <= 0) continue;
+    const at = world.toBeach[cellIndex(t, r.x, r.z)];
+    if (!s.rode.has(r.idx) && at <= hi && at >= lo) { s.rode.add(r.idx); startGouge(world, r, true); world.events.push({ type: 'flood-gouge', river: r.idx, tick: world.tick }); continue; }
+    // A channel the front crosses (a river whose head is further down): the wave pours into it there.
+    if (at >= lo || s.fed?.has(r.idx)) continue;
+    for (let i = r.path.length - 1; i >= 0; i -= 2) {
+      const q = r.path[i], b = world.toBeach[cellIndex(t, q.x, q.z)];
+      if (b < lo) continue;
+      if (b <= hi) { const give = s.wave * SLIDE.channelShare; s.wave -= give; feed(r, i, give); (s.fed ??= new Set()).add(r.idx); }
+      break;
+    }
+  }
+  // Lakes the front reaches fill to their brim and spill.
+  while (s.lakesBelow?.length && s.lakesBelow[0].at >= lo && s.wave > 0) {
+    const l = s.lakesBelow.shift().id, room = Math.max(0, world.lakeCap[l] * SLIDE.spill - world.lakeVol[l] - world.lakePending[l]), take = Math.min(room, s.wave);
+    world.lakePending[l] += take; s.wave -= take;
+  }
+  if (age >= SLIDE.waveTicks || s.wave <= 0 || s.front <= 0) {
+    if (s.wave > 0) (world.water ??= { pumped: 0, sky: 0, ground: 0, sea: 0 }).sea += s.wave; // the rest runs on to the sea
+    s.wave = 0; set('done');
+  }
+}
+
+// Rivers held in the pond when it breaks: they go with the whole lake.
+// Every river behind the dam rides the burst; those in the basin take a bigger share of its water.
+function ridePond(world, s) {
+  for (const r of world.rivers) {
+    if (!isRacing(r) || r.dropping) continue;
+    if (world.toBeach[cellIndex(world.terrain, r.x, r.z)] >= s.reach - 300) ride(world, s, r, inBasin(world, s, r.x, r.z) ? SLIDE.rideFromPond : 1);
+  }
+}
+// The field against the standard 20 (owner, 2026-11-18: 20 rivers is the base to test on; 12 is easy mode): what the
+// whole field pours into the slide's hill and basin grows with the rivers in it, so its timing is scaled by this.
+const fieldShare = (world) => Math.max(0.3, world.rivers.length / SLIDE.field);
+export const inBasin = (world, s, x, z) => !!s?.pond?.[cellIndex(world.terrain, x, z)];
+
+// The basin behind the dam: every cell connected to the floor just upstream that lies below the dam's low point, and
+// the channels the debris cut (cells on the dam line under cutRock of rock).
+function makeBasin(world, s) {
+  const t = world.terrain, n = t.size, top = s.saddle?.top ?? -Infinity, pond = new Uint8Array(n * n), cut = new Uint8Array(n * n);
+  const proj = (k) => (((k % n) / (n - 1) - 0.5) * t.worldSize - s.x) * s.axis.x + ((Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize - s.z) * s.axis.z;
+  let cap = 0, cells = 0;
+  // From the lowest open ground just upstream of the dam (the floor there can be under debris).
+  let seed = -1;
+  for (let o = -2500; o <= -100; o += 100) for (let sd = -2000; sd <= 2000; sd += 100) {
+    const k = cellIndex(t, s.x + s.axis.x * o + s.across.x * sd, s.z + s.axis.z * o + s.across.z * sd), g = t.filled[k] + Math.max(0, world.rock[k]);
+    if (t.mask[k] && g < top && (seed < 0 || g < t.filled[seed] + Math.max(0, world.rock[seed]))) seed = k;
+  }
+  const q = seed < 0 ? [] : [seed];
+  if (seed >= 0) pond[seed] = 1;
+  while (q.length && cells < SLIDE.pondCells) {
+    const k = q.shift(); cells++;
+    cap += (top - t.filled[k] - Math.max(0, world.rock[k])) * SLIDE.pondPerCell;
+    const x = k % n;
+    for (const j of [k - 1, k + 1, k - n, k + n]) {
+      if (j < 0 || j >= n * n || pond[j] || (j === k - 1 && x === 0) || (j === k + 1 && x === n - 1)) continue;
+      if (t.filled[j] + Math.max(0, world.rock[j]) >= top || t.filled[j] <= SEA_LEVEL || proj(j) > 300) continue;
+      pond[j] = 1; q.push(j);
+    }
+  }
+  for (let k = 0; k < n * n; k++) if (world.rock[k] >= SLIDE.cutRock && Math.abs(proj(k)) < 700) cut[k] = 1;
+  // Bigger fields pour in more: the basin's hold scales with the field (and never falls under minCap of it), so it
+  // fills in about the same time with 12 rivers or 40 (owner, 2026-11-18: throttle by river count).
+  s.pond = pond; s.cut = cut; s.cap = Math.min(Math.max(cap, SLIDE.minCap), SLIDE.maxCap) * fieldShare(world);
+}
+
+// The lakes below the dam, nearest first, with how far each lies along the route.
+function lakesBelow(world, s) {
+  const at = new Map();
+  for (let k = 0; k < world.lakeOf.length; k++) { const l = world.lakeOf[k]; if (l >= 0) at.set(l, Math.max(at.get(l) ?? -Infinity, world.toBeach[k])); }
+  return [...at].filter(([, a]) => a < s.reach).map(([id, a]) => ({ id, at: a })).sort((a, b) => b.at - a.at || a.id - b.id);
+}
+
+// A ride is a surge the river does not pay for: the same machinery (speed floor, lift, hop), more water.
+function ride(world, s, r, k) {
+  s.rode.add(r.idx);
+  const take = Math.min(s.wave ?? 0, TUNE.startVolume * SLIDE.gift * k); // out of the basin's water, never made
+  s.wave -= take; grow(r, take);
+  r.surgeT = 0; r.surgeBuild = 0; r.surgeFrom = r.speed; r.surgeLen = SLIDE.waveTicks; // carried for the whole wave
+  r.surgeSpeed = SLIDE.carry * TUNE.maxSpeed;
+  r.surgeAt = Math.max(r.surgeAt ?? 0, world.tick + r.surgeLen);
+  world.events.push({ type: 'flood-ride', river: r.idx, pond: k > 1, tick: world.tick });
 }

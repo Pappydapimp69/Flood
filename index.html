@@ -7,19 +7,23 @@
   <style>
     html, body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #b3cfe0; }
     #app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    /* The free camera (Training, Select): nothing on screen but the world. */
+    body.freecam *:not(canvas):not(:has(canvas)) { visibility: hidden !important; }
     /* Trailer HUD: top right, white on a heavy shadow, no box. */
     #hud {
       position: fixed; right: calc(18px + env(safe-area-inset-right, 0px)); top: calc(14px + env(safe-area-inset-top, 0px));
       font: 800 15px/1.15 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff; pointer-events: none; text-align: right;
       text-shadow: 0 2px 4px #000a, 0 0 14px #0006; max-width: 60vw;
     }
+    /* Hidden means hidden for every element: a display rule on an id outranks the browser's own [hidden] rule, which left
+       the dive meter on every screen (owner, 2026-11-18) and has needed a per-element rule ten times before. */
+    [hidden] { display: none !important; }
     #hud[hidden] { display: none; }
     #hud h1 { display: none; }
     #stats { display: grid; gap: 2px; justify-items: end; }
     #rank { font-size: 46px; font-weight: 900; letter-spacing: -0.02em; line-height: 1; }
     #rank small { font-size: 20px; font-weight: 800; color: #fff; }
-    #rank.top { color: #ffd23f; } #rank.won { color: #ffd23f; } #rank.lost { color: #ff9cc8; }
-    #litres.gain { color: #ffd23f; }
+    #rank.top { color: #ffd23f; } #rank.mid { color: #ffe680; } #rank.low { color: #ff9cc8; }
     #rank em { display: block; font: 700 12px system-ui, sans-serif; font-style: normal; color: #fffc; letter-spacing: 0.04em; }
     #dist { font-size: 22px; font-weight: 900; }
     #dist small { font-size: 11px; font-weight: 800; letter-spacing: 0.06em; }
@@ -59,12 +63,69 @@
       background: #0e3442d9; color: #eefaff; padding: 10px 14px; border-radius: 12px; font: 600 14px/1.5 system-ui, sans-serif; text-align: center; pointer-events: none; }
     #hint[hidden] { display: none; }
     @media (max-width: 600px) { #help { display: none; } }
+    body.falling #help, body:has(#menu:not([hidden])) #help { display: none; } /* not under the menu */
+    body.touch #help { display: none; } /* phones have the ◀ ▶ buttons and the coach */ /* falling, the hint top right says how to fly */
     #hint .g { color: #8be68b; } #hint .r { color: #ff8d80; }
     #mute { position: fixed; right: calc(14px + env(safe-area-inset-right, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px));
       font-size: 20px; background: #eaf5fbd9; border: 0; border-radius: 10px; min-width: 40px; height: 40px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+    #skill { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      min-width: 96px; height: 64px; padding: 0 18px; border-radius: 32px; border: 3px solid #ffffffcc; cursor: pointer; touch-action: none;
+      font: 900 15px system-ui, sans-serif; letter-spacing: 0.04em; color: #fff; text-shadow: 0 1px 3px #0008;
+      display: grid; place-content: center; gap: 2px; text-align: center; -webkit-user-select: none; user-select: none;
+      background: linear-gradient(90deg, #c8642acc calc((1 - var(--cool, 0)) * 100%), #0b2a36cc 0); box-shadow: 0 4px 14px #0005; }
+    #skill b { font: 700 10px system-ui, sans-serif; opacity: 0.8; margin-left: 4px; }
+    #skill small { font: 600 11px system-ui, sans-serif; letter-spacing: 0; opacity: 0.9; }
+    #mapbtn { position: fixed; left: calc(14px + env(safe-area-inset-left, 0px)); bottom: calc(34px + env(safe-area-inset-bottom, 0px));
+      font: 800 13px system-ui, sans-serif; background: #eaf5fbd9; border: 0; border-radius: 10px; height: 40px; padding: 0 12px; cursor: pointer; }
+    #skill[hidden], #surge[hidden], #pause[hidden], #coach[hidden], #mapbtn[hidden] { display: none; }
+    #coach { position: fixed; left: 50%; top: calc(14% + env(safe-area-inset-top, 0px)); transform: translateX(-50%);
+      background: #0b2a36e6; color: #fff; font: 600 17px system-ui, sans-serif; padding: 10px 18px; border-radius: 14px;
+      box-shadow: 0 4px 16px #0006; pointer-events: none; text-align: center; max-width: min(92vw, 560px); }
+    #coach b { color: #ffcf3a; }
+    #alti { position: fixed; left: calc(18px + env(safe-area-inset-left, 0px)); top: 22%; height: 52%; width: 10px; border-radius: 5px;
+      background: linear-gradient(#cfe9ff55, #0e344288); box-shadow: 0 0 0 1px #ffffff55; pointer-events: none; }
+    #alti[hidden] { display: none; }
+    #edge { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 9; }
+    #edge.on { animation: edge 0.5s ease-out; }
+    @keyframes edge { 0% { opacity: 0.9; } 100% { opacity: 0; } }
+    #alti .gnd { position: absolute; left: -6px; width: 22px; height: 3px; background: #6b8e23; transform: translateY(-50%); }
+    #alti i { position: absolute; left: -9px; width: 28px; height: 12px; border-radius: 6px; background: #f4f8ffe6; transform: translateY(-50%); }
+    #alti i.lv { background: #ffcf3a; }
+    #alti em { position: absolute; left: 16px; transform: translateY(-50%); font: 800 13px system-ui, sans-serif; color: #fff;
+      text-shadow: 0 1px 3px #000c; white-space: nowrap; font-style: normal; }
+    #alti em::before { content: "◀ "; color: #45d2ff; }
+    #lesson { position: fixed; left: 50%; bottom: calc(12% + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 15;
+      width: min(560px, calc(100vw - 32px)); box-sizing: border-box; background: #0b2a36f2; color: #eefaff; border-radius: 16px;
+      padding: 16px 20px; font: 16px/1.45 system-ui, sans-serif; box-shadow: 0 6px 24px #0008; border: 2px solid #ffcf3a; cursor: pointer; }
+    #lesson[hidden] { display: none; }
+    #lesson h3 { margin: 0 0 6px; font-size: 20px; color: #ffcf3a; }
+    #lesson p { margin: 0; }
+    #lesson b { color: #ffcf3a; }
+    #lesson small { display: block; margin-top: 10px; opacity: 0.75; font-weight: 600; }
+    #coach small { display: block; opacity: 0.7; font-weight: 400; font-size: 12px; margin-top: 2px; }
+    #pause { position: fixed; inset: 0; display: grid; place-content: center; gap: 10px; background: #08202bcc; color: #fff;
+      font: 600 16px system-ui, sans-serif; text-align: center; z-index: 20; }
+    #pause b { font-size: 34px; letter-spacing: 0.06em; margin-bottom: 6px; }
+    #pause button { font: 700 17px system-ui, sans-serif; padding: 10px 26px; border-radius: 12px; border: 0; background: #eaf5fb; color: #0b2a36; cursor: pointer; }
+    #pause button:focus-visible { outline: 3px solid #ffcf3a; }
+    #pause label { display: flex; gap: 10px; align-items: center; justify-content: center; }
+    #pause small { opacity: 0.7; font-weight: 400; }
+    #surge { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(136px + env(safe-area-inset-bottom, 0px));
+      min-width: 96px; height: 56px; padding: 0 18px; border-radius: 28px; border: 3px solid #ffffffcc; cursor: pointer; touch-action: none;
+      font: 900 14px system-ui, sans-serif; letter-spacing: 0.04em; color: #fff; text-shadow: 0 1px 3px #0008;
+      display: grid; place-content: center; gap: 2px; text-align: center; -webkit-user-select: none; user-select: none;
+      background: linear-gradient(90deg, #2a8cc8cc calc((1 - var(--cool, 0)) * 100%), #0b2a36cc 0); box-shadow: 0 4px 14px #0005; }
+    #surge small { font: 600 11px system-ui, sans-serif; letter-spacing: 0; opacity: 0.9; }
+    #surge[data-state="go"] { background: radial-gradient(circle, #5ad1ff, #1a78c8); }
+    #surge[data-state="dry"] { background: #4a5a62b0; color: #ffffffb0; }
+    #surge[data-state="busy"] { background: radial-gradient(circle, #b8f0ff, #3aa0ff); transform: scale(1.08); }
+    #skill[data-state="go"] { background: radial-gradient(circle, #ff9a3c, #c8481a); animation: skillReady 1.2s ease-in-out infinite; }
+    #skill[data-state="idle"], #skill[data-state="dry"] { background: #4a5a62b0; color: #ffffffb0; }
+    #skill[data-state="busy"] { background: radial-gradient(circle, #ffd27a, #ff7a1a); transform: scale(1.08); }
+    @keyframes skillReady { 50% { box-shadow: 0 0 0 7px #ff9a3c55, 0 4px 14px #0005; } }
     #banner[hidden] { display: none; }
-    #help { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; text-align: center;
-      font: 13px system-ui, sans-serif; color: #10303dcc; pointer-events: none; }
+    #help { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 200px; right: 200px; text-align: center;
+      font: 13px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #0009; pointer-events: none; } /* clear of the skill buttons and the sound button on the right, readable on grass and water */
     #feed { position: fixed; left: calc(16px + env(safe-area-inset-left, 0px)); top: calc(12px + env(safe-area-inset-top, 0px));
       display: grid; gap: 4px; justify-items: start; pointer-events: none; font: 600 13px system-ui, sans-serif; max-width: 45vw; }
     #feed div { background: #0e3442cc; color: #eefaff; padding: 4px 10px; border-radius: 8px; }
@@ -83,13 +144,14 @@
     #tags div.prey { background: #1f6b2cd9; }
     #tags div[hidden] { display: none; }
     #tags div.lake { background: #1d6f8ad9; font-weight: 600; }
+    #banner .stars { display: block; font-size: 30px; color: #ffcf3a; letter-spacing: 6px; text-shadow: 0 2px 6px #0006; }
+    #banner .record { display: block; font-size: 13px; opacity: 0.85; margin-top: 4px; }
+    #banner .record em { display: block; color: #ffcf3a; font-style: normal; font-weight: 800; }
+    #tags div.cloud { background: #e9f3ffe6; color: #10303d; font-weight: 700; }
+    #tags div.cloud.level { background: #ffcf3a; color: #062430; }
     #tags div.lake.dry { background: #7a6a45d9; }
     #tags div.lake.mine { background: #2a8f6fd9; }
-    #tags div.drop { background: none; font-size: 11px; text-shadow: 0 1px 3px #000c; border-radius: 0; overflow: visible; }
-    /* Leader line from the name down-left to a dot on the ground point under the drop. */
-    #tags div.drop::before { content: ""; position: absolute; left: -10px; bottom: -12px; width: 16px; height: 1px; background: #fffc;
-      transform-origin: 0 0; transform: rotate(-50deg); }
-    #tags div.drop::after { content: ""; position: absolute; left: -12px; bottom: -14px; width: 4px; height: 4px; border-radius: 50%; background: #fff; }
+    #tags div.drop { background: none; font-size: 11px; text-shadow: 0 1px 3px #000c; border-bottom: 1px solid #fff9; border-radius: 0; }
     body.intro #hud, body.intro #help, body.intro #downhill, body.intro #hint { opacity: 0; transition: opacity 0.4s; }
     #litres::before { content: "💧 "; }
     #pop { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); font: 800 28px system-ui, sans-serif;
@@ -109,8 +171,21 @@
     #menu p { margin: 0 0 4px; color: #cfe8f2; }
     #menu input, #menu button { font: 600 17px system-ui, sans-serif; padding: 12px; border-radius: 10px; border: 0; }
     #menu input { background: #eaf5fb; color: #10303d; text-align: center; }
-    #menu button { background: #45d2ff; color: #062430; cursor: pointer; }
-    #menu button.alt { background: transparent; color: #eefaff; outline: 2px solid #45d2ff88; }
+    /* Every menu button looks the same until it's the selected one: then it's gold, bigger and marked ▶. */
+    #menu button { background: #1b5a6e; color: #eefaff; cursor: pointer; outline: 2px solid #45d2ff66; transition: transform 0.12s, background 0.12s; }
+    #menu button:hover { background: #24748c; }
+    #menu button.sel { background: #ffcf3a; color: #062430; outline: 3px solid #fff; transform: scale(1.05); }
+    #menu button.sel::before { content: "▶  "; }
+    #menu small.nav { color: #9fc4d2; font-size: 13px; }
+    #studio { position: fixed; inset: 0; z-index: 30; display: grid; place-content: center; text-align: center; background: #05080c;
+      color: #f2f6fa; font: 16px system-ui, sans-serif; pointer-events: none; animation: studio 2.8s ease-in-out forwards; }
+    #studio[hidden] { display: none; }
+    #studio .mark { width: 74px; height: 74px; margin: 0 auto 18px; border: 3px solid #45d2ff; border-radius: 50% 50% 50% 0;
+      transform: rotate(135deg); box-shadow: 0 0 28px #45d2ff66; }
+    #studio h1 { margin: 0; font-size: clamp(30px, 7vw, 56px); font-weight: 800; letter-spacing: 0.2em; }
+    #studio p { margin: 8px 0 0; font-size: clamp(12px, 2.4vw, 16px); letter-spacing: 0.5em; color: #9fb4c4; }
+    @keyframes studio { 0% { opacity: 0; } 18% { opacity: 1; } 78% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+    @media (prefers-reduced-motion: reduce) { #studio { animation-duration: 1.4s; } }
     #splash { position: fixed; inset: 0; display: grid; place-content: center; gap: 18px; text-align: center; cursor: pointer;
       background: radial-gradient(circle at 50% 40%, #1d6f8ccc, #062430f2 70%); color: #eefaff; font: 16px system-ui, sans-serif; z-index: 10; }
     #splash h2 { margin: 0; font-size: clamp(56px, 14vw, 120px); letter-spacing: 0.18em; text-shadow: 0 4px 24px #45d2ff88; }
@@ -124,6 +199,69 @@
     #downhill[hidden] { display: none; }
     #fallback { position: fixed; inset: 0; display: grid; place-items: center; font: 16px system-ui; color: #10303d; }
     #fallback[hidden] { display: none; }
+    /* Alpha feedback mode (?alpha): a small pill top centre, away from the thumbs; a scrolling form over the game. */
+    #fb-open { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 12;
+      font: 800 12px system-ui, sans-serif; letter-spacing: 0.05em; padding: 7px 12px; border: 2px solid #ffcf3a; border-radius: 16px;
+      background: #0b2a36d9; color: #ffcf3a; cursor: pointer; }
+    #fb-open[hidden], #fb[hidden] { display: none; }
+    #fb { position: fixed; inset: 0; z-index: 40; background: #05141bcc; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
+    #fb .fb-card { width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; background: #0e3442;
+      color: #eefaff; border-radius: 16px; padding: 18px 20px; font: 15px/1.4 system-ui, sans-serif; display: grid; gap: 12px; box-shadow: 0 8px 30px #0009; }
+    #fb h3 { margin: 0; font-size: 22px; color: #ffcf3a; }
+    #fb .fb-sub, #fb small { margin: 0; color: #b9d6e2; font-size: 13px; }
+    #fb .fb-q { display: grid; gap: 6px; font-weight: 700; }
+    #fb textarea, #fb input:not([type]) { font: 15px system-ui, sans-serif; padding: 9px; border-radius: 9px; border: 0; background: #eaf5fb; color: #10303d; resize: vertical; width: 100%; box-sizing: border-box; }
+    #fb .fb-cs { display: flex; flex-wrap: wrap; gap: 6px; }
+    #fb .fb-c input { position: absolute; opacity: 0; }
+    #fb .fb-c span { display: inline-block; min-width: 40px; text-align: center; padding: 8px 12px; border-radius: 9px; background: #1b5a6e; cursor: pointer; font-weight: 700; }
+    #fb .fb-c input:checked + span { background: #ffcf3a; color: #062430; }
+    #fb .fb-c input:focus-visible + span { outline: 3px solid #fff; }
+    #fb pre { white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace; background: #062430; padding: 10px; border-radius: 9px; user-select: text; -webkit-user-select: text; }
+    #fb summary { cursor: pointer; color: #b9d6e2; }
+    #fb .fb-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    #fb .fb-row button { font: 700 16px system-ui, sans-serif; padding: 11px 16px; border-radius: 10px; border: 0; background: #1b5a6e; color: #eefaff; cursor: pointer; }
+    #fb .fb-row .fb-main { background: #45d2ff; color: #062430; }
+    #fb .fb-link { justify-self: start; background: none; border: 0; color: #9fc4d2; text-decoration: underline; cursor: pointer; font: 13px system-ui, sans-serif; padding: 0; }
+    #fb-said { margin: 0; color: #8be68b; font-weight: 700; min-height: 1em; }
+    #banner .fb-results { background: #ffcf3a; }
+    /* Phone controls: ◀ ▶ under the left thumb; ▲ DASH / ▼ DIVE under the right while falling (arrows point the way you go).
+       Kept 24 px plus the safe area off the edges, clear of the system's edge gestures. */
+    #tpad, #tfly { position: fixed; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 14px; z-index: 11; }
+    #tpad { left: calc(24px + env(safe-area-inset-left, 0px)); }
+    #tfly { right: calc(24px + env(safe-area-inset-right, 0px)); flex-direction: column; gap: 10px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+    #tpad[hidden], #tfly[hidden] { display: none; }
+    /* A gamepad while falling: the descent controls, bottom right where the skill button sits once landed. */
+    #padfly { position: fixed; right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); /* clear of the sound prompt */ display: flex; gap: 12px; z-index: 11; pointer-events: none; }
+    #padfly[hidden] { display: none; }
+    #padfly div { min-width: 118px; padding: 9px 14px; border-radius: 16px; background: #0b2230cc; border: 2px solid #ffffff55; color: #fff; text-align: center;
+      font: 800 18px system-ui, sans-serif; text-shadow: 0 1px 3px #000a; position: relative; overflow: hidden; }
+    #padfly b { display: block; font-size: 13px; letter-spacing: 0.06em; color: #9fe6ff; margin-bottom: 3px; }
+    #padfly div.on, #padfly div[data-state=on] { background: #45d2ffd9; color: #062430; border-color: #fff; }
+    #padfly div.on b, #padfly div[data-state=on] b { color: #062430; }
+    #padfly div[data-state=cool] { color: #ffffff99; }
+    /* The dive meter (owner, 2026-11-18: dive is a meter, fixed, never recharged): shown while falling on every input. */
+    #divemeter { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(260px, 46vw);
+      display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: #0b2a36cc; box-shadow: 0 4px 14px #0005;
+      color: #e8f6ff; font: 700 13px/1 system-ui, sans-serif; letter-spacing: .06em; pointer-events: none; z-index: 5; }
+    #divemeter i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #9fe6ff calc(var(--left, 1) * 100%), #ffffff22 0); }
+    body:has(#menu:not([hidden])) #divemeter, body:has(#status:not([hidden])) #divemeter, body:has(#hud[hidden]) #divemeter { display: none; } /* only in a race, never over a menu */
+    #divemeter.empty span::after { content: ' EMPTY'; color: #ffb38a; }
+    #divemeter.on i { box-shadow: 0 0 8px #9fe6ff; }
+    #padfly div[data-state=cool]::after { content: ''; position: absolute; left: 0; bottom: 0; height: 4px; width: calc(var(--cool, 0) * 100%); background: #9fe6ff; }
+    #tpad button, #tfly button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+      border: 3px solid #ffffffcc; background: #0b2a36b3; color: #fff; font: 900 26px system-ui, sans-serif; cursor: pointer;
+      box-shadow: 0 4px 14px #0005; display: grid; place-content: center; padding: 0; }
+    #tpad button { width: 78px; height: 78px; border-radius: 50%; }
+    #tfly button { width: 92px; height: 58px; border-radius: 29px; font-size: 18px; line-height: 1; }
+    #tfly small { font: 800 11px system-ui, sans-serif; letter-spacing: 0.06em; }
+    #tpad button.on, #tfly button.on { background: #45d2ffd9; color: #062430; transform: scale(0.94); }
+    /* Landscape only on phones: upright, this card covers everything and a solo race waits. */
+    #rotate { position: fixed; inset: 0; z-index: 60; display: none; place-content: center; gap: 14px; text-align: center; padding: 24px;
+      background: #062430; color: #eefaff; font: 600 18px/1.4 system-ui, sans-serif; }
+    body.rotate #rotate { display: grid; }
+    #rotate .phone { width: 46px; height: 80px; margin: 0 auto; border: 4px solid #45d2ff; border-radius: 10px; animation: turn 1.8s ease-in-out infinite; }
+    @keyframes turn { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+    @media (prefers-reduced-motion: reduce) { #rotate .phone { animation: none; transform: rotate(-90deg); } }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
@@ -133,6 +271,10 @@
   <div id="app"></div>
   <div id="hud" hidden><h1>FLOOD</h1><div id="stats"><div id="rank"></div><div id="dist"></div><div id="litres"></div><div id="depth"></div><div id="time"></div></div></div>
   <div id="caption"></div>
+  <div id="coach" hidden></div>
+  <div id="alti" hidden></div>
+  <div id="edge"></div>
+  <div id="lesson" hidden><h3></h3><p></p><small></small></div>
   <div id="finish"></div>
   <div id="build"></div>
   <div id="stick"><i></i></div>
@@ -141,11 +283,30 @@
   <div id="tags"></div>
   <div id="pop"></div>
   <div id="feed"></div>
-  <div id="help">Steer: ← → or A D · on a phone, hold the left or right side · M: map</div>
+  <div id="help">Steer: ← → or A D · Blocked by a rise? Space: GOUGE to climb over it · Q: SURGE on the flat · Esc: pause</div>
   <div id="status" hidden></div>
   <div id="downhill" hidden></div>
-  <div id="hint" hidden>← → steer · ↑ ↓ while falling · join lakes to grow · touch smaller <b class="g">▼</b> rivers to absorb them, avoid bigger <b class="r">▲</b> ones · every trail is live water; grey beds belong to drained rivers</div>
+  <div id="hint" hidden>← → steer · ↑ ↓ while falling · join lakes to grow · touching heads bounce apart · cut into a shallower <b class="g">▼</b> rival's channel to drain it, keep out of deeper <b class="r">▲</b> ones · every trail is live water; grey beds belong to drained rivers</div>
   <button id="mute" aria-label="Sound on or off"></button>
+  <button id="mapbtn" aria-label="Map (M)" hidden>MAP</button>
+  <button id="skill" hidden aria-label="Gouge: climb boost for 3 s (Space, E or pad A)">GOUGE<small></small></button>
+  <div id="pause" hidden>
+    <b>Paused</b>
+    <button id="resume">Resume</button>
+    <button id="restart">Restart race</button>
+    <label>Music <input id="vol-music" type="range" min="0" max="1" step="0.05"></label>
+    <label>Effects <input id="vol-sfx" type="range" min="0" max="1" step="0.05"></label>
+    <label><input id="opt-preview" type="checkbox"> Route preview</label>
+    <label><input id="opt-shake" type="checkbox"> Camera shake and vibration</label>
+    <button id="to-menu">Main menu</button>
+    <small>Esc / P / controller Start to resume</small>
+  </div>
+  <button id="surge" hidden aria-label="Surge: a burst of speed for 2 s (Q, F or pad bumper)">SURGE<small></small></button>
+  <div id="studio" aria-label="ZanePaul Studios">
+    <div class="mark"></div>
+    <h1>ZANEPAUL</h1>
+    <p>STUDIOS</p>
+  </div>
   <div id="splash" hidden>
     <h2>FLOOD</h2>
     <p>Every player is a river. Race downhill to the sea.</p>
@@ -159,7 +320,17 @@
     <input id="name" maxlength="12" placeholder="Your name" autocomplete="nickname" hidden>
     <button id="play-online" hidden>Play online</button>
     <button id="play-solo">Play solo vs bots</button>
+    <button id="rivers" aria-label="Rivers per race">Rivers: 20</button>
+    <button id="course" aria-label="Course">Course: Ski slope</button>
+    <button id="play-tutorial">Training · Tutorial</button>
+    <button id="play-slide">Training · Landslide (test map)</button>
+    <small class="nav">↑ ↓ to choose · A / Enter to start</small>
   </div>
+  <div id="divemeter" hidden><span>DIVE</span><i></i></div>
+  <div id="padfly" hidden><div id="pf-dive"><b>RIGHT STICK ↑</b><span>DIVE</span></div><div id="pf-dash" data-state="ready"><b>RB</b><span>DASH</span></div></div>
+  <div id="tpad" hidden><button id="t-left" aria-label="Steer left">◀</button><button id="t-right" aria-label="Steer right">▶</button></div>
+  <div id="tfly" hidden><button id="t-float" aria-label="Dash: a burst of speed">▲<small>DASH</small></button><button id="t-dive" aria-label="Dive: tap to fall faster, tap again to stop">▼<small>DIVE</small></button></div>
+  <div id="rotate" role="alert"><div class="phone"></div><b>Turn your phone sideways</b><span>Flood plays in landscape.</span></div>
   <div id="fallback" hidden></div>
   <script type="module" src="./src/client/main.js"></script>
 </body>

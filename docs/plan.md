@@ -107,9 +107,23 @@ never wall-clock (Flood M1, GPTBS `d58468bb`).
 Before each step: `recall` with the step's words and files; after it, record what was learned
 (GPTBS `finish`).
 
-## 6. Status (all steps run; see the log at the end of `docs/milestones.md`)
+## 6. Status — rebuilt from `main` (2026-11-28)
 
-Owner went with the recommendations: port, erosion behind a switch and measured, rival water over
-lava. Every step P0–P10 is done or checked. Still open for the owner: **T184** (turn erosion on? it
-makes races ~55% longer and the lowland ~31% slower, ADR 0004) and **lobby size** (80 survives the
-first minute under today's rules, but the start rings seat only 15–18 at the 600 m spacing).
+The first rebuild (P0–P10) ported a stale branch (`d575e66`, 2026-10-31) instead of `main` (`64dce3b`,
+2026-11-18, 252 commits ahead), so it dropped the descent rework, Surge and Gouge, the landslide, knockouts and
+the tutorial. This branch is now `main`'s tree plus what the owner kept:
+
+- **Kept:** rivals' water (ribbon and head surge) runs in the rival's own colour; yours and lake spills stay
+  turquoise (T187). Colour is not the only cue: nearby rivals keep their name tags (T186, lean B).
+  Checked by `npm run play` ("rival water"), which fails with the tint turned off.
+- **Dropped by the owner:** the map pull-up.
+- **Not carried (main's later design wins):** the water-column drop (main has its own descent and top-down drop
+  camera, ADR 0005), the rank/litres flash and sea ring, lava removal (main already swapped lava for the
+  landslide in solo ski races), and the erosion pass (T184 still open; its numbers were measured on the old
+  terrain and would need redoing on main's).
+- **Inherited from main, not fixed here:** `npm test` fails "a dive trades height for speed" (since `c7d074a`).
+  The dive's room is `h − rise·run`, with `rise` taken from ground 250 m before the line; on seed 5 that needs
+  more height than the drop has, so a held dive does nothing until 22 s and only 141 m of the 3,000 m meter
+  can be spent. On seeds 4, 11, 43 and 99 it works from 4.5 s. A descent design call for the owner.
+
+The sections above describe the first pass and are kept as its record.

@@ -54,8 +54,8 @@ const fragment = /* glsl */ `
     float across = abs(vSide);
     // Turquoise, deepest down the middle, paler toward the banks.
     vec3 col = mix(uDeep, uShallow, smoothstep(0.0, 0.9, across));
-    // Rivals' water runs in their own colour (the trailer's pink, yellow and red
-    // rivers); yours stays turquoise. Foam stays white on both.
+    // Rivals' water runs in their own colour (the concept trailer's pink, yellow and red
+    // rivers); yours stays turquoise (T187). Foam stays white on both.
     col = mix(col, mix(uColor * 0.5, uColor * 0.95, smoothstep(0.0, 0.9, across)), uTint);
     // Foam streaks running downstream, broken and wobbling.
     vec2 q = vec2(vAlong * 0.012 - uTime * 2.4, vSide * 2.2);
@@ -78,7 +78,8 @@ const fragment = /* glsl */ `
 // Water strip drawn along a river's path, plus a live end at the head.
 // Reads sim state only; never writes it.
 export class Ribbon {
-  constructor(color = '#3fa7cf', mine = false) {
+  // tint: how far the water takes the river's own colour (rivals 0.85; yours and lake spills 0).
+  constructor(color = '#3fa7cf', mine = false, tint = mine ? 0 : 0.85) {
     const geo = new THREE.BufferGeometry();
     const n = (MAX_POINTS + 1) * 2;
     this.pos = new Float32Array(n * 3);
@@ -106,7 +107,7 @@ export class Ribbon {
       uTick: { value: 0 },
       uLive: { value: TUNE.liveTicks },
       uMine: { value: mine ? 1 : 0 },
-      uTint: { value: mine ? 0 : 0.85 },
+      uTint: { value: tint },
       uPulse: { value: Array.from({ length: 16 }, () => new THREE.Vector2(-1e9, 0)) },
     }]);
     this.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({

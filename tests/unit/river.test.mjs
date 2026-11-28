@@ -64,12 +64,14 @@ test('steering changes where the river goes', () => {
 
 // Erosion is forever: the whole trail keeps deepening, start included.
 test('the start of a trail keeps eroding long after the head has left', () => {
+  const rock0 = TUNE.rockBelow; TUNE.rockBelow = -1e9; // no rock summit here: this tests erosion itself
   const w = createWorld(islands.get(2));
   const r = addRiver(w, 'p1');
   for (let k = 0; k < 200; k++) step(w, new Map());
   const p = r.path[1], c = cellIndex(w.terrain, p.x, p.z);
   const d0 = w.carve[c];
   for (let k = 0; k < 400 && !r.finished; k++) step(w, new Map());
+  TUNE.rockBelow = rock0;
   assert.ok(w.carve[c] > d0 + 0.5, `start went ${d0} -> ${w.carve[c]}`);
 });
 
@@ -172,12 +174,14 @@ test('more water stands taller: a big river pushes over rises a small one is tur
     r.dx = -fall.x; r.dz = -fall.z; // straight back up the slope it came down
     const h0 = surfaceAt(w, r.x, r.z, r.idx);
     let top = h0;
-    for (let k = 0; k < 40; k++) { step(w, new Map()); top = Math.max(top, surfaceAt(w, r.x, r.z, r.idx)); }
+    // (4 s: with momentum both still climb at 2 s; the size shows in how far each gets.)
+    for (let k = 0; k < 80; k++) { step(w, new Map()); top = Math.max(top, surfaceAt(w, r.x, r.z, r.idx)); }
     return top - h0;
   };
   assert.ok(headOf({ size: 3 }) === 9 * headOf({ size: 1 }));
   const small = climb(1), big = climb(3);
-  assert.ok(big > small + 2, `small river rose ${small.toFixed(1)} m, big ${big.toFixed(1)} m`);
+  // (Size no longer doubles speed (T175, 2026-11-06), so the gap is the taller head and slower bleed, not raw speed.)
+  assert.ok(big > small + 1, `small river rose ${small.toFixed(1)} m, big ${big.toFixed(1)} m`);
   // Same stick, same turn, whatever the size.
   const turn = (size) => {
     const w = createWorld(islands.get(2));
