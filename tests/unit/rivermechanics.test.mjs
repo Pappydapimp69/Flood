@@ -102,6 +102,6 @@ test('river capture: in a whole bot race a deep cut captures a rival\'s source f
   assert.ok(cap, 'no capture in 200 s');
   const j = w.junctions.get(`${w.rivers[cap.from].id}|${w.rivers[cap.to].id}`);
   assert.ok(j?.capture, 'no capture junction');
-  assert.equal(j.share, 1, 'a capture takes all of the flow');
+  assert.equal(j.share, TUNE.captureShare, 'a capture takes captureShare of the flow');
   assert.ok(j.until - w.tick <= TUNE.captureTicks && j.until - w.tick > TUNE.captureTicks - 5, `capture lasts ${j.until - w.tick} ticks`);
 });

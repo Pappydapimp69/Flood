@@ -37,7 +37,7 @@ Steer with ← → (or A D). Falling: ↑ (W; the right stick up on a controller
 - Every trail stays live water and keeps eroding as long as its river pours; a drained river's bed goes grey.
 - **Wet beds:** a rival's channel dug in the last 10 s is fast (up to +15%) to run in, but riding it leaks your water to them.
 - **Silt:** slowing down, your river drops the silt it carries as a sandy bar across its channel behind you, a rise for anyone following.
-- **River capture:** cut a rival's channel while you run 2.5x as deep and you take all of its source's water for 60 s; cut back across your captor's channel to take yours back.
+- **River capture:** cut a rival's channel while you run 2.5x as deep and you take most (60%) of its source's water for 30 s; cut back across your captor's channel to take yours back.
 - **Lake cascades:** Gouge out of a lake and its bank breaks: half its water races down the slope as a wave that rivers in its path ride, and it can overfill and break the lakes below it (up to 3).
   Details, sources and measurements: `docs/river-mechanics.md`.
 

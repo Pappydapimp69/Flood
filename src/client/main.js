@@ -1696,7 +1696,7 @@ function advance(inputs) {
     } else if (e.type === 'capture') {
       // River capture: a deep cut takes all of a rival's source for a minute (owner, 2026-11-28).
       const from = world.rivers[e.from], to = world.rivers[e.to];
-      if (to === river) { showPop(`CAPTURED ${nameOf(from)}'s source — all its water runs to you`); flashEdge('#ffcf3a'); buzz(0.6, 300); audio.lake(); }
+      if (to === river) { showPop(`CAPTURED ${nameOf(from)}'s source — most of its water runs to you`); flashEdge('#ffcf3a'); buzz(0.6, 300); audio.lake(); }
       if (from === river) { showPop(`${nameOf(to)} CAPTURED YOUR SOURCE — cut back across their channel to take it back`); flashEdge('#ff5a4a'); buzz(0.9, 400); }
       feed(`${nameOf(to)} captured ${nameOf(from)}'s source`);
     } else if (e.type === 'recapture') {

@@ -312,7 +312,10 @@ export const TUNE = {
   // a part for 15 s): a stream diverted into its neighbour's bed (river capture). The captured river takes it back
   // early by cutting across its captor's channel anywhere, at any depth. (Held for good, 59 captures in two races saw
   // no recapture: the captured river is shallower by definition, starved, and was knocked out: 5 a race, not 2.)
-  captureLead: 1.5, captureTicks: 1200,
+  // (Owner, 2026-11-28: captured rivers lost too many pulses: the weakest tenth got 34% less pulse water. Now a capture
+  // takes captureShare of the flow for 30 s, and a river whose capture has just ended can't be captured again for
+  // captureImmune ticks.)
+  captureLead: 1.5, captureTicks: 600, captureShare: 0.6, captureImmune: 600,
   // Lake cascades (owner, 2026-11-28): gouging out of a lake (Gouge running as you leave) breaks its bank. breachShare of its
   // water runs down its spill path as a wave at waveSpeed; every river within waveReach of the front as it passes
   // rides it (up to waveGift of the start's water out of the wave, carried at waveCarry x top speed for waveTicks). What
@@ -1656,6 +1659,7 @@ function resolveContacts(world) {
     const held = world.junctions.get(`${a.id}|${b.id}`);
     if (held?.capture) {
       world.junctions.delete(`${a.id}|${b.id}`);
+      a.captureFree = world.tick + TUNE.captureImmune;
       world.events.push({ type: 'recapture', river: a.idx, from: b.idx, tick: world.tick });
       continue;
     }
@@ -1666,17 +1670,18 @@ function resolveContacts(world) {
     // ago holds for pairHold ticks first (hysteresis, so it can't flicker).
     if (rev && world.tick - rev.made < TUNE.pairHold) continue;
     const t = world.terrain, n = t.size, x = ((k % n) / (n - 1) - 0.5) * t.worldSize, z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
+    if (rev?.capture) win.captureFree = world.tick + TUNE.captureImmune;
     if (rev?.capture) world.events.push({ type: 'recapture', river: win.idx, from: lose.idx, x, z, tick: world.tick }); // cut back deeper than the captor: the source is yours again
     world.junctions.delete(`${win.id}|${lose.id}`);
     const was = world.junctions.get(jk), s0 = nearestS(world, lose, k);
-    const capture = was?.capture || (dw - dl) / Math.max(dl, 0.5) >= TUNE.captureLead;
+    const capture = was?.capture || ((dw - dl) / Math.max(dl, 0.5) >= TUNE.captureLead && world.tick >= (lose.captureFree ?? 0));
     if (!was) world.events.push({ type: 'junction', from: lose.idx, to: win.idx, x, z, tick: world.tick });
     if (capture && !was?.capture) world.events.push({ type: 'capture', from: lose.idx, to: win.idx, x, z, tick: world.tick });
-    world.junctions.set(jk, { from: lose, to: win, made: was?.made ?? world.tick, until: was?.capture ? was.until : capture ? world.tick + TUNE.captureTicks : world.tick + TUNE.liveTicks, share: capture ? 1 : dw / (dw + dl), s: was?.capture ? was.s : s0, at: was?.capture ? was.at : nearestIndex(world, win, k), capture });
+    world.junctions.set(jk, { from: lose, to: win, made: was?.made ?? world.tick, until: was?.capture ? was.until : capture ? world.tick + TUNE.captureTicks : world.tick + TUNE.liveTicks, share: capture ? TUNE.captureShare : dw / (dw + dl), s: was?.capture ? was.s : s0, at: was?.capture ? was.at : nearestIndex(world, win, k), capture });
   }
   for (const jk of [...world.junctions.keys()].sort()) {
     const j = world.junctions.get(jk);
-    if (world.tick >= j.until || !isRacing(j.from) || !isRacing(j.to)) world.junctions.delete(jk);
+    if (world.tick >= j.until || !isRacing(j.from) || !isRacing(j.to)) { if (j.capture) j.from.captureFree = world.tick + TUNE.captureImmune; world.junctions.delete(jk); }
   }
   if (!flows.length) return;
   // Net each pair to one flow, so a pair never trades water both ways in a tick.
