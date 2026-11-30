@@ -161,12 +161,24 @@ function rawHeight(x, y, seed, maxHeight, seaDepth, S) {
   // Hills, dips and gullies down the floor, stronger high up.
   floor += (hills - 0.5) * (90 + 140 * (1 - tt)) + (peaks - 0.4) * 120 * (1 - tt);
   // Terraces: flat benches, then a drop, about every 3% of the slope.
+  let bench = 0; // how fast terrace benches rise against the fall here, metres per unit of t
   for (const sec of ISLAND.mixed ? S.sections ?? [] : []) {
     if (sec.kind !== 'terraces' || !windowAt(tt, sec.t0)) continue;
     floor += maxHeight * 0.9 * 0.03 * 0.8 * (fract((tt - sec.t0) / 0.03) - 0.5) * Math.min(1, windowAt(tt, sec.t0) * 2);
+    bench = Math.max(bench, maxHeight * 0.9 * 0.8 * Math.min(1, windowAt(tt, sec.t0) * 2));
   }
-  // A gentle trough down the middle so water gathers toward the centre line.
-  floor += ISLAND.trough * side * side;
+  // The funnel (owner, 2026-11-30: the trough ran to the sea and turned downhill sideways): a trough down the middle,
+  // the whole corridor wide at the start line with a shallow side slope, narrowing to FUNNEL.narrow of it by
+  // FUNNEL.to and slightly steeper there, gone by FUNNEL.end. Its side slope is a share of the floor's real fall
+  // here (terrace benches included: a bench falls about a fifth as fast), tan 8 deg rising to tan 20 deg, so on its
+  // own it never turns the way downhill more than 20 deg off the line to the sea. Flat beyond its edge.
+  if (ISLAND.trough) {
+    const wide = Math.max(halfW, topW), fw = wide * (1 - (1 - FUNNEL.narrow) * smooth(FUNNEL.from, FUNNEL.to, tt));
+    const fall = Math.max(0, maxHeight * 0.9 * (0.7 + 0.6 * a) - bench) / (2 * S.long); // metres per unit across
+    const tilt = lerp(FUNNEL.tanTop, FUNNEL.tanEnd, smooth(FUNNEL.from, FUNNEL.to, tt)) * fall;
+    const q = Math.min(1, Math.abs(wv) / fw);
+    floor += tilt * fw / 2 * (1 - smooth(FUNNEL.to, FUNNEL.end, tt)) * q * q;
+  }
   // Walls along both sides, high enough that no river climbs out.
   const wall = smooth(0.62, 0.97, side) * maxHeight * S.wall * (1 + 0.8 * (1 - tt)) * (0.8 + 0.4 * peaks);
   // The summits: one cone at the top of each lane, all the same height, with
@@ -240,8 +252,10 @@ function rawHeight(x, y, seed, maxHeight, seaDepth, S) {
 // a fifth of the start cells nearer another summit than their own; 1.3 / 1.5 keeps all of them.
 export const ISLAND = { shift: 0.16, ridges: true, mixed: true, lakes: 20, gates: 5, spines: 0, // spines: wall ridges that fork the course (0: none). Off 2026-11-13: they changed no race result and left a bot unable to finish (seed 43); mixed: the four-section course (4 test races: finishes 8.3 -> 10.8, knockouts 3.25 -> 1.25)
   wide: 1.3, taper: 2, warp: 1.5, trough: 200 };
-// trough: metres the floor rises toward the walls (was 60). 200 pulls routes toward the centre line so rivals
+// trough: 0 turns the funnel off; any other value turns it on (its depth now follows FUNNEL, 2026-11-30). Before:
+// metres the floor rose toward the walls (was 60). 200 pulled routes toward the centre line so rivals
 // cross each other's channels more: contacts +17% on two fresh sets of islands (12 and 16 races), finishes held.
+const FUNNEL = { from: 0.12, to: 0.55, end: 0.7, narrow: 0.35, tanTop: 0.1405, tanEnd: 0.364 }; // tan 8 deg, tan 20 deg
 const LAKES = () => ISLAND.lakes; // lake basins down the slope
 const GATES = () => ISLAND.gates; // rock gates across the lower slope
 const GATE = { height: 45, thick: 0.007, gap: 0.12, spread: 0.06 };

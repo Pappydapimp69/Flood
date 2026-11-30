@@ -795,7 +795,7 @@ let lastCamMode = ''; // the camera's current view; a change is a cut
 let camRise = 0; // 0..1: how far the right stick has raised the view
 let camTilt = 0; // -1..1: falling, how far the left stick has tilted the view up (+) or down (-)
 // 1: cuts deeper than you (touching it drains you), -1: shallower (you drain
-// it), 0: too close to call — the same deadband the sim uses.
+// it), 0: too close to call (a display band only: the sim's crossings have no deadband since 2026-11-30).
 function threatOf(r) {
   const lead = Math.abs(r.depth - river.depth) / Math.max(Math.min(r.depth, river.depth), 0.5);
   if (lead <= TUNE.siphonDeadband) return 0;
@@ -1630,10 +1630,12 @@ function advance(inputs) {
       if (river && e.river === river.idx) { showPop('Outlet cut · what drains through it feeds you'); audio.lake(); }
     } else if (e.type === 'junction') {
       const from = world.rivers[e.from], to = world.rivers[e.to];
-      if (to === river) showPop(`You cut into ${nameOf(from)} — its water flows into you`);
-      if (from === river) showPop(`${nameOf(to)} cut your channel — your water runs into it!`);
-      if (to === river) teach(`cut:${e.from}>${e.to}`, `You cut into ${nameOf(from)}`, `Your channel crossed <b>${nameOf(from)}</b>'s right here. Yours is <b>deeper</b>, so their water now drains into you at this junction for as long as the cut stays open. Bigger rivers dig deeper channels and win junctions.`, e.x, e.z);
-      if (from === river) teach(`cut:${e.from}>${e.to}`, `${nameOf(to)} cut your channel`, `<b>${nameOf(to)}</b>'s channel crossed yours right here. Theirs is <b>deeper</b>, so <b>your</b> water now drains into them at this junction. Grow bigger (lakes, clouds, storms) before you cross a bigger river, or steer clear of it.`, e.x, e.z);
+      // A crossing (2026-11-30): a live depth contest. The deeper channel there takes a share of the other's water,
+      // more the deeper it is, and erosion keeps changing who that is.
+      if (to === river) showPop(`You cut across ${nameOf(from)} — the deeper channel here takes the other's water`);
+      if (from === river) showPop(`${nameOf(to)} cut across your channel — dig deeper there or cut back across theirs`);
+      if (to === river) teach(`cut:${e.from}>${e.to}`, `You cut across ${nameOf(from)}`, `Your channels cross right here. Whichever is <b>deeper</b> here takes a share of the other's water, more the deeper it is. Channels keep eroding, so grow (lakes, clouds) and yours wins more. If they cut back across your channel, the crossing closes.`, e.x, e.z);
+      if (from === river) teach(`cut:${e.from}>${e.to}`, `${nameOf(to)} cut your channel`, `<b>${nameOf(to)}</b>'s channel crosses yours right here. Whichever is <b>deeper</b> here takes a share of the other's water. Grow to dig yours deeper, or <b>cut back across their channel</b> to close the crossing.`, e.x, e.z);
       feed(`${nameOf(to)} cut into ${nameOf(from)}`);
     } else if (e.type === 'steam') {
       if (river && e.river === river.idx) { steamed += e.amount; audio.hiss(); }
@@ -1701,9 +1703,9 @@ function advance(inputs) {
       feed(`${nameOf(to)} captured ${nameOf(from)}'s source`);
     } else if (e.type === 'recapture') {
       const who = world.rivers[e.river], from = world.rivers[e.from];
-      if (who === river) { showPop('Source recaptured — your water is yours again'); flashEdge('#7cff6b'); }
-      if (from === river) showPop(`${nameOf(who)} took its source back`);
-      feed(`${nameOf(who)} took its source back from ${nameOf(from)}`);
+      if (who === river) { showPop('You cut back — that crossing is closed'); flashEdge('#7cff6b'); }
+      if (from === river) showPop(`${nameOf(who)} cut back — your crossing with them is closed`);
+      feed(`${nameOf(who)} cut back across ${nameOf(from)}`);
     } else if (e.type === 'breach') {
       // Lake cascades: a gouged lake breaks and sends a wave down its spill path; an overfilled one breaks in turn.
       const who = e.river >= 0 ? world.rivers[e.river] : null, near = river && Math.hypot(e.x - river.x, e.z - river.z) < 4000;

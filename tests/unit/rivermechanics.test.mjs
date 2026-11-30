@@ -1,8 +1,8 @@
-// The four river mechanics (owner, 2026-11-28): wet beds, silt, river capture and lake cascades.
+// The four river mechanics (owner, 2026-11-28): wet beds, silt, river capture (crossings since 2026-11-30) and lake cascades.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateIsland } from '../../src/shared/terrain.js';
-import { createWorld, rollIsland, addRiver, step, cellIndex, wetBed, siltCapacity, breach, runWaves, isRacing, TUNE, TICK_HZ } from '../../src/shared/river.js';
+import { createWorld, rollIsland, addRiver, step, cellIndex, wetBed, siltCapacity, breach, runWaves, isRacing, crossShare, TUNE, TICK_HZ } from '../../src/shared/river.js';
 import { createBot, botSteer } from '../../src/shared/bot.js';
 
 const t5 = generateIsland(5);
@@ -89,19 +89,19 @@ test('lake cascades: a gouged lake sends half its water down as a wave; riders t
   assert.equal(w.waves.length, 0, 'a lake broke twice');
 });
 
-test('river capture: in a whole bot race a deep cut captures a rival\'s source for captureTicks, all of it', () => {
+test('crossings: in a whole bot race a cut makes a live crossing whose share follows the depth lead (owner, 2026-11-30)', () => {
   const { world: w } = rollIsland(3, 20);
   const rivers = Array.from({ length: 20 }, (_, i) => addRiver(w, `r${i}`, undefined, { drop: true }));
   const bots = rivers.map((r) => createBot(w, r, 0.8));
-  let cap = null;
-  while (!cap && w.tick < 200 * TICK_HZ && rivers.some(isRacing)) {
+  let j = null;
+  while (!j && w.tick < 200 * TICK_HZ && rivers.some(isRacing)) {
     step(w, new Map(bots.map((b, i) => [rivers[i].id, botSteer(w, b)])));
-    cap = w.events.find((e) => e.type === 'capture');
+    j = [...w.junctions.values()].find((x) => x.live);
     w.events.length = 0;
   }
-  assert.ok(cap, 'no capture in 200 s');
-  const j = w.junctions.get(`${w.rivers[cap.from].id}|${w.rivers[cap.to].id}`);
-  assert.ok(j?.capture, 'no capture junction');
-  assert.equal(j.share, TUNE.captureShare, 'a capture takes captureShare of the flow');
-  assert.ok(j.until - w.tick <= TUNE.captureTicks && j.until - w.tick > TUNE.captureTicks - 5, `capture lasts ${j.until - w.tick} ticks`);
+  assert.ok(j, 'no live crossing in 200 s');
+  assert.ok(j.share > 0 && j.share <= TUNE.crossMax, `share ${j.share}`);
+  assert.equal(j.until, Infinity, 'a crossing has no timer');
+  assert.equal(crossShare(0), 0, 'level takes nothing');
+  assert.ok(Math.abs(crossShare(0.1) - 0.5 * 0.1 / 0.6) < 1e-9 && crossShare(10) < TUNE.crossMax, 'the curve');
 });

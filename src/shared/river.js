@@ -23,6 +23,8 @@ export const TUNE = {
   climbDrag: 0.027, // share of speed a climb takes per tick at a 5% rise, boosted or not (was 0.03)
   maxSpeed: 240,
   speedEase: 0.2, // share of the way to target speed per tick, at starting size, speeding up (was 0.12: regaining speed felt slow)...
+  excessHalf: 3.5, // s: downhill, speed above the slope's fades with this half-life x weight (2026-11-30)
+  weightPer: 1.4, // weight = 1.4 x water / start - 0.4, at least 1 (see weightOf)
   slowEase: 0.027, // (was 0.03) ...and slowing down (divided by size): carried speed halves in about 1.1 s, not 0.27 s
   climb: 1.5, // metres any head can rise over before it is blocked, before its head height
   headPerSize: 2, // metres the water stands at the head per unit of size: what it can push over
@@ -320,7 +322,9 @@ export const TUNE = {
   // (Owner, 2026-11-28: captured rivers lost too many pulses: the weakest tenth got 34% less pulse water. Now a capture
   // takes captureShare of the flow for 30 s, and a river whose capture has just ended can't be captured again for
   // captureImmune ticks.)
-  captureLead: 1.5, captureTicks: 600, captureShare: 0.6, captureImmune: 600,
+  // Replaced 2026-11-30 by crossings (owner: cutting is the attack between rivers of about equal size): the share a
+  // deeper channel takes at a crossing is crossMax x lead / (lead + crossK), read every tick crossBack points upstream.
+  crossMax: 0.5, crossK: 0.5, crossBack: 3,
   // Lake cascades (owner, 2026-11-28): gouging out of a lake (Gouge running as you leave) breaks its bank. breachShare of its
   // water runs down its spill path as a wave at waveSpeed; every river within waveReach of the front as it passes
   // rides it (up to waveGift of the start's water out of the wave, carried at waveCarry x top speed for waveTicks). What
@@ -336,7 +340,7 @@ export const TUNE = {
   headKnockDecay: 0.85, // ...to this share each tick (about 85 m)
   headKnockDeep: 0.3, // the deeper head is knocked this share as hard
   siphonCap: 0.05,
-  siphonDeadband: 0.05,
+  siphonDeadband: 0.05, // display only since 2026-11-30 (the 'even' band on name tags); the sim uses crossShare
   floor: 0.4, // below this share of the starting volume a river dries up and is out...
   floorPeak: 0.5, // ...or below this share of the most it has held (rivers outgrow a fixed floor fast)
   knockoutHandoff: true, // a river knocked out hands what's left to the river that drained it (T178)
@@ -419,6 +423,7 @@ export function createWorld(terrain, { forest = true, lava = true, slide = false
     storms: [], // { id, x, z, vx, vz, radius, until }: storms sweeping across the island
     pairs: new Map(), // 'id|id' -> { win, tick }: which way water last ran between a pair
     junctions: new Map(), // 'from|to' -> { from, to, until }: a cut channel's water flowing on into the cutter
+    crossings: new Map(), // 'p|q' -> { p, q, ip, iq, made }: where two channels cross (the live depth contest)
     carve: new Float32Array(n * n), owner: new Int32Array(n * n).fill(-1), dugAt: new Int32Array(n * n), tick: 0, rivers: [], dirty: [],
   };
   world.lava = new Uint8Array(n * n); // 1 where lava flows
@@ -1397,12 +1402,17 @@ function moveRiver(world, r, { s: steer, f: fwd, g: glideIn = 0, k: skill, u: su
   const glideKeep = 1 - (1 - TUNE.levelGlide) / Math.max(1, r.size); // more water, more momentum: twice the size fades half as fast
   const target = (level ? Math.max(TUNE.baseSpeed * mass, Math.min(TUNE.maxSpeed * mass, r.speed * glideKeep))
     : Math.max(TUNE.minSpeed, Math.min(TUNE.maxSpeed * mass, (TUNE.baseSpeed + (along >= 0 ? TUNE.satSpeed * (1 - Math.exp(-along / TUNE.satSlope)) : TUNE.slopeSpeed * along)) * mass))) * drag;
-  // Momentum: more water surges up to speed just as fast, but holds it
-  // longer, slowing down only slowly.
-  r.speed += (target - r.speed) * (target > r.speed ? TUNE.speedEase : TUNE.slowEase / r.size);
+  // Momentum (owner, 2026-11-30): more water carries speed further. Level ground and lakes as before. Downhill, speed
+  // above what the slope gives fades with a half-life of excessHalf s x weight (it used to drop to the slope's speed
+  // in about a second, so a gentle downhill braked harder than the flat). Climbs and forest ease down by weight.
+  const heft = weightOf(r), inTrees = !!world.trees?.[cHere] && !breaksTrees(r);
+  if (target > r.speed) r.speed += (target - r.speed) * TUNE.speedEase;
+  else if (level) r.speed += (target - r.speed) * TUNE.slowEase / r.size;
+  else if (along >= 0 && !inTrees) r.speed = target + (r.speed - target) * (1 - 0.6931 / (TUNE.excessHalf * heft * TICK_HZ));
+  else r.speed += (target - r.speed) * TUNE.slowEase / heft;
   // Climbing always costs speed, boosted or surging too (owner: going over higher ground should slow it).
   if (!onLake && along < 0) {
-    const keep = 1 - (TUNE.climbDrag * Math.min(1, -along / 0.05)) / Math.max(1, r.size) ** 1.5; // more water pushes further up
+    const keep = 1 - (TUNE.climbDrag * Math.min(1, -along / 0.05)) / heft; // more water pushes further up (by weight, 2026-11-30)
     r.speed *= keep;
     if (r.boostSpeed) r.boostSpeed = Math.max(TUNE.gougeFloor, r.boostSpeed * keep); // a skill's floor holds on a climb
     if (r.surgeSpeed) r.surgeSpeed = Math.max(TUNE.surgeFloor, r.surgeSpeed * keep);
@@ -1652,44 +1662,48 @@ function resolveContacts(world) {
   for (const key of [...contacts.keys()].sort()) {
     const [p, dp, q, dq, how] = contacts.get(key);
     const [win, dw, lose, dl] = dp >= dq ? [p, dp, q, dq] : [q, dq, p, dp];
-    const lead = (dw - dl) / Math.max(dl, 0.5);
-    if (lead < TUNE.siphonDeadband) continue;
-    const amount = start.get(lose) * (how === 'channel' ? TUNE.channelDrain / TICK_HZ : TUNE.siphonRate) * Math.min(1, lead);
+    const lead = (dw - dl) / Math.max(dl, 0.5), sh = crossShare(lead);
+    if (sh <= 0) continue;
+    const amount = start.get(lose) * (how === 'channel' ? TUNE.channelDrain / TICK_HZ : TUNE.siphonRate) * sh / TUNE.crossMax; // by the crossing curve, no deadband (2026-11-30)
     flows.push({ win, lose, amount, how });
     lost.set(lose, (lost.get(lose) ?? 0) + amount);
   }
-  // A cut through a rival's channel joins the two: water runs on from the
-  // shallower into the deeper for as long as the cut stays live.
-  // The cut point on each river's channel: pulses coming down the shallower
-  // one lose a share there to the deeper (see pulses()).
-  for (const [a, da, b, db, k] of cuts) {
-    // Captured, and cutting back across the captor's channel: the source is yours again, whatever the depths.
-    const held = world.junctions.get(`${a.id}|${b.id}`);
-    if (held?.capture) {
-      world.junctions.delete(`${a.id}|${b.id}`);
-      a.captureFree = world.tick + TUNE.captureImmune;
-      world.events.push({ type: 'recapture', river: a.idx, from: b.idx, tick: world.tick });
-      continue;
+  // Crossings (owner, 2026-11-30: cutting is the attack, between rivers of about equal size). A cut through a rival's
+  // channel makes a crossing that lasts while both race. Every tick each channel's depth just upstream of it is read
+  // (erosion keeps changing it), and the shallower river's pulses passing it lose crossShare(lead) to the deeper:
+  // level takes nothing, 10% deeper 8%, 25% 17%, twice as deep 33%, never over crossMax. The shallower river cutting
+  // back across the deeper one's channel ends the crossing. (Replaces capture and the fixed junction share.)
+  const crossings = (world.crossings ??= new Map());
+  for (const [a, , b, , k] of cuts) {
+    const [p, q] = byId(a, b) < 0 ? [a, b] : [b, a], key = `${p.id}|${q.id}`, was = crossings.get(key);
+    if (was) {
+      const d = crossingDepths(world, was);
+      if (d && d[a === was.p ? 0 : 1] < d[a === was.p ? 1 : 0]) { // the shallower cut back: it ends here
+        crossings.delete(key);
+        world.junctions.delete(`${p.id}|${q.id}`); world.junctions.delete(`${q.id}|${p.id}`);
+        world.events.push({ type: 'recapture', river: a.idx, from: b.idx, tick: world.tick });
+        continue;
+      }
     }
-    const [win, dw, lose, dl] = da >= db ? [a, da, b, db] : [b, db, a, da];
-    if ((dw - dl) / Math.max(dl, 0.5) < TUNE.siphonDeadband) continue;
-    const jk = `${lose.id}|${win.id}`, rev = world.junctions.get(`${win.id}|${lose.id}`);
-    // The deeper side flipped: water runs one way only, but a cut made moments
-    // ago holds for pairHold ticks first (hysteresis, so it can't flicker).
-    if (rev && world.tick - rev.made < TUNE.pairHold) continue;
     const t = world.terrain, n = t.size, x = ((k % n) / (n - 1) - 0.5) * t.worldSize, z = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
-    if (rev?.capture) win.captureFree = world.tick + TUNE.captureImmune;
-    if (rev?.capture) world.events.push({ type: 'recapture', river: win.idx, from: lose.idx, x, z, tick: world.tick }); // cut back deeper than the captor: the source is yours again
-    world.junctions.delete(`${win.id}|${lose.id}`);
-    const was = world.junctions.get(jk), s0 = nearestS(world, lose, k);
-    const capture = was?.capture || ((dw - dl) / Math.max(dl, 0.5) >= TUNE.captureLead && world.tick >= (lose.captureFree ?? 0));
-    if (!was) world.events.push({ type: 'junction', from: lose.idx, to: win.idx, x, z, tick: world.tick });
-    if (capture && !was?.capture) world.events.push({ type: 'capture', from: lose.idx, to: win.idx, x, z, tick: world.tick });
-    world.junctions.set(jk, { from: lose, to: win, made: was?.made ?? world.tick, until: was?.capture ? was.until : capture ? world.tick + TUNE.captureTicks : world.tick + TUNE.liveTicks, share: capture ? TUNE.captureShare : dw / (dw + dl), s: was?.capture ? was.s : s0, at: was?.capture ? was.at : nearestIndex(world, win, k), capture });
+    crossings.set(key, { p, q, ip: nearestIndex(world, p, k), iq: nearestIndex(world, q, k), made: was?.made ?? world.tick });
+    if (!was) world.events.push({ type: 'junction', from: b.idx, to: a.idx, x, z, tick: world.tick });
+  }
+  for (const key of [...crossings.keys()].sort()) {
+    const c = crossings.get(key), fwd = `${c.p.id}|${c.q.id}`, back = `${c.q.id}|${c.p.id}`;
+    if (!isRacing(c.p) || !isRacing(c.q)) { crossings.delete(key); world.junctions.delete(fwd); world.junctions.delete(back); continue; }
+    const d = crossingDepths(world, c);
+    if (!d) continue; // a channel overwritten there: keep last tick's
+    const [dp, dq] = d, pDeep = dp >= dq, deep = pDeep ? dp : dq, shallow = pDeep ? dq : dp;
+    const share = crossShare((deep - shallow) / Math.max(shallow, 0.5));
+    const [win, lose, iw, il] = pDeep ? [c.p, c.q, c.ip, c.iq] : [c.q, c.p, c.iq, c.ip];
+    world.junctions.delete(pDeep ? back : fwd);
+    if (share <= 0) { world.junctions.delete(pDeep ? fwd : back); continue; }
+    world.junctions.set(`${lose.id}|${win.id}`, { from: lose, to: win, made: c.made, until: Infinity, share, s: lose.path[Math.min(il, lose.path.length - 1)].s, at: iw, live: true });
   }
   for (const jk of [...world.junctions.keys()].sort()) {
     const j = world.junctions.get(jk);
-    if (world.tick >= j.until || !isRacing(j.from) || !isRacing(j.to)) { if (j.capture) j.from.captureFree = world.tick + TUNE.captureImmune; world.junctions.delete(jk); }
+    if (world.tick >= j.until || !isRacing(j.from) || !isRacing(j.to)) world.junctions.delete(jk);
   }
   if (!flows.length) return;
   // Net each pair to one flow, so a pair never trades water both ways in a tick.
@@ -2190,6 +2204,22 @@ function trackChannel(world, a, o, k, cuts) {
   a.lastX = a.x; a.lastZ = a.z;
 }
 
+// The crossing curve: the share of the shallower river's passing water the deeper takes, by how much deeper it is.
+export const crossShare = (lead) => (lead > 0 ? TUNE.crossMax * lead / (lead + TUNE.crossK) : 0);
+
+// Each channel's depth just upstream of a crossing (crossBack path points), read from the ground as eroded now.
+// null if either cell there now belongs to another river.
+function crossingDepths(world, c) {
+  const t = world.terrain, at = (r, i) => {
+    const P = r.path, q = P[Math.max(0, Math.min(i, P.length - 1) - TUNE.crossBack)];
+    if (!q) return null;
+    const k = cellIndex(t, q.x, q.z);
+    return world.owner[k] === r.idx && world.carve[k] > 0 ? world.carve[k] : null;
+  };
+  const dp = at(c.p, c.ip), dq = at(c.q, c.iq);
+  return dp == null || dq == null ? null : [dp, dq];
+}
+
 function nearestIndex(world, r, k) {
   const t = world.terrain, n = t.size;
   const kx = ((k % n) / (n - 1) - 0.5) * t.worldSize, kz = (Math.floor(k / n) / (n - 1) - 0.5) * t.worldSize;
@@ -2308,10 +2338,6 @@ function pulses(world) {
       // A rival's cut on the way takes its share.
       for (const j of cuts) {
         if (j.s <= s0 || j.s > s1 || p.amount <= 0) continue;
-        // Not against the way water is running between the pair right now.
-        const pk = byId(r, j.to) < 0 ? `${r.id}|${j.to.id}` : `${j.to.id}|${r.id}`, held = world.pairs.get(pk);
-        if (held && held.win !== j.to && world.tick - held.tick < TUNE.pairHold * 3) continue;
-        if (!held || held.win !== j.to) world.pairs.set(pk, { win: j.to, tick: world.tick });
         const take = p.amount * j.share;
         p.amount -= take;
         feed(j.to, j.at, take);
@@ -2457,7 +2483,7 @@ export function isLive(world, k) {
 // How high the water can run up a rise: the head's height plus what its
 // speed carries it (fast water surges over bumps, slow water stops at them).
 // Does this head break trees? By force: size times speed (a small fast head smashes through, a slow one is held up).
-export const breaksTrees = (r) => (r.size ?? 1) * Math.max(r.speed ?? 0, TUNE.minSpeed) / TUNE.baseSpeed >= TUNE.treeBreak;
+export const breaksTrees = (r) => (r.volume ? weightOf(r) : r.size ?? 1) * Math.max(r.speed ?? 0, TUNE.minSpeed) / TUNE.baseSpeed >= TUNE.treeBreak; // by weight (owner, 2026-11-30: forest weaker for bigger rivers)
 
 export function liftOf(r) {
   const v = (r.speed ?? 0) / TUNE.baseSpeed;
@@ -2468,8 +2494,19 @@ export function headOf(r) {
   return TUNE.headPerSize * r.size * r.size; // grows fast: a big river plows over banks a small one can't
 }
 
+// Depth follows water (2026-11-30: speed used to outweigh it, 0.7-1.42x against 1-1.6x for water): water^0.4, speed
+// +-15%. The last factor is 1 except under a Gouge boost, which still cuts 1.5x deeper.
 export function depthOf(r) {
-  return TUNE.depth * r.size * (0.7 + 0.6 * Math.min(1.2, r.speed / TUNE.maxSpeed));
+  const w = Math.max(1e-6, (r.volume ?? TUNE.startVolume) / TUNE.startVolume);
+  let y = w > 1 ? w : 1; // w^0.4 = fifth root of w^2, by Newton (no transcendental Math)
+  for (let i = 0; i < 30; i++) y = (4 * y + (w * w) / (y * y * y * y)) / 5;
+  return TUNE.depth * y * (0.85 + 0.3 * Math.min(1, r.speed / TUNE.maxSpeed)) * (r.size / sizeOf(r.volume ?? TUNE.startVolume));
+}
+
+// Weight (owner, 2026-11-30): what momentum, climbing and forest go by. 1 at the start water (and below), rising in a
+// straight line to 8 at 6x it (3M L): 1.7M 4.4, 2M 5.2. Size stays for width, front height and other geometry.
+export function weightOf(r) {
+  return Math.max(1, TUNE.weightPer * (r.volume ?? TUNE.startVolume) / TUNE.startVolume - (TUNE.weightPer - 1));
 }
 
 export function widthOf(r) {
@@ -2874,7 +2911,7 @@ function dig(world, { r, x: px, z: pz, width, depth, bed }) {
   }
   if (dug > 0 && !predicting) r.load = (r.load ?? 0) + dug * TUNE.siltKeep;
   // Ploughing through forest costs speed by the share of the head's footprint that was trees, less for more water.
-  if (felled && !predicting) r.speed *= 1 - (TUNE.treeCost * (r.speed * DT / 100) * Math.min(1, felled / Math.max(1, cells))) / Math.max(1, r.size);
+  if (felled && !predicting) r.speed *= 1 - (TUNE.treeCost * (r.speed * DT / 100) * Math.min(1, felled / Math.max(1, cells))) / weightOf(r); // by weight (owner, 2026-11-30)
 }
 
 // A stuck river wears away the ground the way it's pushing: a strip as wide
