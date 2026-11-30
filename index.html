@@ -70,6 +70,7 @@
     #hint { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); box-sizing: border-box;
       background: #0e3442d9; color: #eefaff; padding: 10px 14px; border-radius: 12px; font: 600 14px/1.5 system-ui, sans-serif; text-align: center; pointer-events: none; }
     #hint[hidden] { display: none; }
+    #help, #hint { display: none !important; } /* no controls text on screen (owner, 2026-11-30); the first-race coach and the Tutorial still teach */
     @media (max-width: 600px) { #help { display: none; } }
     body.falling #help, body:has(#menu:not([hidden])) #help { display: none; } /* not under the menu */
     body.touch #help { display: none; } /* phones have the ◀ ▶ buttons and the coach */ /* falling, the hint top right says how to fly */

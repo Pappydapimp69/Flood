@@ -2535,7 +2535,7 @@ renderer.setAnimationLoop(() => {
   const fedBy = [feeds && `${feeds} lake${feeds === 1 ? '' : 's'}`, tribs && `${tribs} river${tribs === 1 ? '' : 's'}`].filter(Boolean).join(' + ');
   const basin = me.inLake;
   if (!wetSaid && !me.dropping && me.wet > 0.3) { wetSaid = true; showPop('WET BED — a rival\'s fresh channel runs fast, but riding it leaks your water to them'); }
-  hud.depth.textContent = me.dropping ? (lowPower ? '◀ ▶ turn · ▼ dive for speed · ▲ dash' : padSeen ? 'left stick steers and tilts the view · right stick ↑ dives for speed · RB dash' : '← → steer · ↑ dive for speed · ↓ dash') + (me.dashT > 0 ? ' · DASHING' : world.tick >= (me.dashAt ?? 0) ? ' · dash ready' : ` · dash in ${Math.ceil((me.dashAt - world.tick) / TICK_HZ)} s`)
+  hud.depth.textContent = me.dropping ? (me.dashT > 0 ? 'DASHING' : world.tick >= (me.dashAt ?? 0) ? 'dash ready' : `dash in ${Math.ceil((me.dashAt - world.tick) / TICK_HZ)} s`) // no controls text on screen (owner, 2026-11-30)
     : basin >= 0
     ? `pouring into the lake · ${Math.floor(100 * world.lakeVol[basin] / world.lakeCap[basin])}% full` + (world.lakeVol[basin] > world.lakeCap[basin] ? ' · overflowing' : '')
     : finishLeft() !== null && isRacing(me) ? `${nameOf(world.rivers.find((r) => r.finished && r.finishTick === firstFinish()))} reached the sea · ${finishLeft()} s left to get there`

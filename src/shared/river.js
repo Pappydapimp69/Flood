@@ -193,6 +193,7 @@ export const TUNE = {
   // water is yours, a bigger start; each can only be taken once.
   skyClouds: 16, // (24 until 2026-11-17: fewer, bigger clouds, each a goal worth a detour; 12 left 35 s quiet stretches) // rain clouds along the comet path in (16 until the descent grew from 80 s to 120 s: as many per second, same total water) (was 10:
   // an engaged drop's longest quiet stretch 18 s, worst 29 s; now 13 s, worst 16 s, same total water)...
+  cloudsNearP: 0.25, cloudsNearLo: 0.7, // clouds in the first quarter of the run sit at 0.7-0.95 of the steady fall's height, not 0.25-0.95
   cloudsRandom: true, // anywhere in the lane, any reachable height (owner); off: cloudsOnPath placement
   cloudsOnPath: true, // ...each at the height a steady fall passes it, so steering to one can reach it
   slopeClouds: 14, // ...and low rain clouds spread evenly down the slope, caught by flowing under them
@@ -976,7 +977,9 @@ export function skyClouds(world) {
       id,
       x: sx - ax * back - az * side,
       z: sz - az * back + ax * side,
-      alt: TUNE.cloudsRandom ? TUNE.dropAlt * (1 - p) * (0.25 + 0.7 * rng()) + 150 : // at or under a steady fall: with float gone, nobody can stay up for a higher one
+      // The first stretch keeps its clouds near the glide (owner, 2026-11-30: after the 3 km pull-back the first clouds
+      // still sat 2-4 km under the drop; on island 1 the second took the whole dive meter, caught at 41 s).
+      alt: TUNE.cloudsRandom ? TUNE.dropAlt * (1 - p) * (p < TUNE.cloudsNearP ? TUNE.cloudsNearLo + (0.95 - TUNE.cloudsNearLo) * rng() : 0.25 + 0.7 * rng()) + 150 : // at or under a steady fall: with float gone, nobody can stay up for a higher one
       early || TUNE.cloudsOnPath ? TUNE.dropAlt * (1 - p) * (0.85 + 0.1 * rng()) : Math.max(150, back * (0.3 + 0.9 * rng())), // on the steady path (TUNE.cloudsOnPath: all of them), else anywhere a drop can reach
       water: (TUNE.cloudWater[0] + rng() * (TUNE.cloudWater[1] - TUNE.cloudWater[0])) * TUNE.dropCloudShare,
       taken: -1,
