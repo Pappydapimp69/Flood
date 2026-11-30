@@ -158,6 +158,10 @@ export const TUNE = {
   // The drop comes in like a comet: it starts this share of a steady glide's
   // run behind its start spot, so flying straight lands it there on time.
   cometRun: 1,
+  // Drops start this much further back, at the same height, with the clouds where they were (owner, 2026-11-30: some
+  // clouds sat too close and too low to reach; more time to survey the descent). 35 of 900 clouds on 30 islands
+  // were out of reach with a full dive; at 3 km none.
+  surveyBack: 3000,
   laneEntry: 1.25, // the descent lane's half-width where comets come in, as a share of the start line's half-span...
   laneEnd: 1 / 6, // ...and at the line (its middle sixth, about 2.5 km). (A cone, narrow in and wide at the line, was tried and removed, owner 2026-11-09.)
   // The start line: every course cell this far from the beach by water (the fair
@@ -165,7 +169,7 @@ export const TUNE = {
   lineTol: 0.004, // share of that distance either side drawn as the line
   ceilSlope: 1.3, // highest a drop can be: this many metres up per metre still to go to the line
   floorGap: 60, // lowest: this far over the ground, easing to 0 in the last 1.5 km
-  dropCloudShare: 0.375, // (owner 2026-11-17: the clouds should mean more; at 0.104 in 24 clouds a drop landed with its start volume +-10% and cloud water predicted nothing; now 16 clouds of about 0.2 start volumes each: 20-26 of 72 bot drops land with Surge unlocked, none did before)
+  dropCloudShare: 0.49, // (0.375 until 2026-11-30: the 3 km pull-back left drops landing with 473k L, not 497k; x1.3 restores it) // (owner 2026-11-17: the clouds should mean more; at 0.104 in 24 clouds a drop landed with its start volume +-10% and cloud water predicted nothing; now 16 clouds of about 0.2 start volumes each: 20-26 of 72 bot drops land with Surge unlocked, none did before)
   dropCloudShareOld: 0.104, // (0.156 x 16/24 clouds) descent clouds hold this share of cloudWater (they gave far too much; 0.25 x 10/16 clouds)
   cloudSpread: 4500, // metres either side of the comet path the first clouds sit; they close in toward the start line
   diveRate: 1.6,
@@ -720,7 +724,8 @@ export function addRiver(world, id, at = spawnPoint(world, id), opts = {}) {
       if (d < bd || (d === bd && k < best)) { bd = d; best = k; }
     }
     const bx = best >= 0 ? ((best % n) / (n - 1) - 0.5) * t.worldSize : at.x, bz = best >= 0 ? (Math.floor(best / n) / (n - 1) - 0.5) * t.worldSize : at.z;
-    river.x = bx - ax * run; river.z = bz - az * run;
+    const back = run + TUNE.surveyBack * (world.dropScale ?? 1); // clouds keep to cometRun; the start sits further back
+    river.x = bx - ax * back; river.z = bz - az * back;
     if (TUNE.dropRandom) {
       // Random starts (owner, 2026-11-09): anywhere across the lane's mouth, a little nearer or
       // farther back, higher or lower. Seeded by the island and the river, so every machine agrees.
