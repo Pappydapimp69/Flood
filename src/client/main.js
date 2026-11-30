@@ -2049,9 +2049,8 @@ function watchCaptions(now, place) {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const ordinal = (n) => `#${n}`;
 
-// Which way is downhill? The game never steers, so when your heading is off
-// the fall line a green chevron on the ground and an arrow on screen say
-// which way to turn. Fall line over ~300 m, so small bumps don't flicker it.
+// Which way is downhill? The game never steers, so when your heading is more than 45 deg off the map's grade
+// (summits to the sea) a green chevron on the ground and an arrow on screen say which way to turn.
 const downEl = document.getElementById('downhill');
 const chevron = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([[-0.8, -0.2], [0, 0.6], [0.8, -0.2], [0.8, -0.65], [0, 0.15], [-0.8, -0.65]].map(([x, y]) => new THREE.Vector2(x, y)))).rotateX(Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: '#9cff7a', transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
@@ -2114,17 +2113,14 @@ function showDownhill(now) {
   if (!on) { downEl.hidden = true; return; }
   if (now - downAt > 200) {
     downAt = now;
-    const R = 300, h = (x, z) => surfaceAt(world, x, z, me.idx);
-    const gx = h(me.x + R, me.z) - h(me.x - R, me.z), gz = h(me.x, me.z + R) - h(me.x, me.z - R);
-    const len = Math.hypot(gx, gz);
-    if (len < 0.5) { downTurn = 0; } // flat: nothing to say
-    else {
-      const fx = -gx / len, fz = -gz / len;
-      const dot = me.dx * fx + me.dz * fz, cross = me.dx * fz - me.dz * fx;
-      // Steering left (-1) turns the heading toward negative cross.
-      downTurn = dot > 0.9 ? 0 : cross < 0 ? -1 : 1;
-      chevron.userData.dir = [fx, fz];
-    }
+    // Downhill is the map's grade toward the sea, never the bumps (owner, 2026-11-30: the local fall line pointed at
+    // the walls most of the time). The island's axis runs from the summits to the sea end; past 45 deg off it, say so.
+    const t = world.terrain, away = isSummit(world) ? Math.hypot(me.x - t.centre.x, me.z - t.centre.z) || 1 : 0; // Summit Rush: away from the peak
+    const fx = away ? (me.x - t.centre.x) / away : t.axis.x, fz = away ? (me.z - t.centre.z) / away : t.axis.y;
+    const dot = me.dx * fx + me.dz * fz, cross = me.dx * fz - me.dz * fx;
+    // Steering left (-1) turns the heading toward negative cross.
+    downTurn = dot > 0.707 ? 0 : cross < 0 ? -1 : 1;
+    chevron.userData.dir = [fx, fz];
     downEl.hidden = downTurn === 0;
     downEl.textContent = downTurn < 0 ? '◀ downhill' : downTurn > 0 ? 'downhill ▶' : '';
   }
