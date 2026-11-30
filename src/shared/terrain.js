@@ -255,7 +255,8 @@ export const ISLAND = { shift: 0.16, ridges: true, mixed: true, lakes: 20, gates
 // trough: 0 turns the funnel off; any other value turns it on (its depth now follows FUNNEL, 2026-11-30). Before:
 // metres the floor rose toward the walls (was 60). 200 pulled routes toward the centre line so rivals
 // cross each other's channels more: contacts +17% on two fresh sets of islands (12 and 16 races), finishes held.
-const FUNNEL = { from: 0.12, to: 0.55, end: 0.7, narrow: 0.35, tanTop: 0.1405, tanEnd: 0.364 }; // tan 8 deg, tan 20 deg
+export const FUNNEL = { from: 0.12, to: 0.55, end: 0.7, narrow: 0.15, // narrow 0.35 until the battle tuning (closer racing on 16 islands)
+  tanTop: 0.1405, tanEnd: 0.364 }; // tan 8 deg, tan 20 deg
 const LAKES = () => ISLAND.lakes; // lake basins down the slope
 const GATES = () => ISLAND.gates; // rock gates across the lower slope
 const GATE = { height: 45, thick: 0.007, gap: 0.12, spread: 0.06 };

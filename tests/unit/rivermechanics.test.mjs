@@ -103,5 +103,5 @@ test('crossings: in a whole bot race a cut makes a live crossing whose share fol
   assert.ok(j.share > 0 && j.share <= TUNE.crossMax, `share ${j.share}`);
   assert.equal(j.until, Infinity, 'a crossing has no timer');
   assert.equal(crossShare(0), 0, 'level takes nothing');
-  assert.ok(Math.abs(crossShare(0.1) - 0.5 * 0.1 / 0.6) < 1e-9 && crossShare(10) < TUNE.crossMax, 'the curve');
+  assert.ok(Math.abs(crossShare(0.1) - TUNE.crossMax * 0.1 / (0.1 + TUNE.crossK)) < 1e-9 && crossShare(10) < TUNE.crossMax, 'the curve');
 });

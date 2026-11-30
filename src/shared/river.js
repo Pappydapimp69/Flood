@@ -324,7 +324,9 @@ export const TUNE = {
   // captureImmune ticks.)
   // Replaced 2026-11-30 by crossings (owner: cutting is the attack between rivers of about equal size): the share a
   // deeper channel takes at a crossing is crossMax x lead / (lead + crossK), read every tick crossBack points upstream.
-  crossMax: 0.5, crossK: 0.5, crossBack: 3,
+  // Battle tuning (owner, 2026-11-30: make it feel more like a battle), 16 bot races: 0.5 / 0.5 moved 14% of all
+  // start water between rivers and drained 1.3-1.6 a race; 0.8 / 0.3 with channelDrain 0.06 moves 32-38% and drains 3.3.
+  crossMax: 0.8, crossK: 0.3, crossBack: 3,
   // Lake cascades (owner, 2026-11-28): gouging out of a lake (Gouge running as you leave) breaks its bank. breachShare of its
   // water runs down its spill path as a wave at waveSpeed; every river within waveReach of the front as it passes
   // rides it (up to waveGift of the start's water out of the wave, carried at waveCarry x top speed for waveTicks). What
@@ -334,7 +336,7 @@ export const TUNE = {
   // giving half, one Gouge emptied 25 lakes in a row.)
   breachShare: 0.5, breachOver: 0.25, breachChain: 3, waveSpeed: 150, waveReach: 450, waveGift: 0.15, waveCarry: 1.3, waveTicks: 60,
   siltKeep: 0.08, siltCarry: 300, siltSpeed: 110, siltRate: 0.05, siltBar: 6, siltBack: 3,
-  channelDrain: 0.012, // share of its water a second a head in a rival's live channel loses to the deeper side (docs/collisions.md)
+  channelDrain: 0.06, // (0.012 until the 2026-11-30 battle tuning) // share of its water a second a head in a rival's live channel loses to the deeper side (docs/collisions.md)
   headCool: 60, // ticks (3 s) before the same two heads can collide again
   headKnock: 260, // m/s the shallower head is knocked apart at, fading...
   headKnockDecay: 0.85, // ...to this share each tick (about 85 m)
