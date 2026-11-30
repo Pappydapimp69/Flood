@@ -562,6 +562,8 @@ export function spawnBand(world) {
   const groups = [], ring = [];
   for (const top of t.summits) {
     const peak = h[top], tx = top % n, ty = (top - tx) / n;
+    const d2 = (c, o) => ((c % n) - (o % n)) ** 2 + (Math.floor(c / n) - Math.floor(o / n)) ** 2;
+    const ownSummit = (c) => t.summits.every((o) => o === top || d2(c, top) <= d2(c, o));
     const target = peak * rule(world, 'startElevation'), round = isSummit(world); // the summit's ring goes all the way round
     let tol = peak * TUNE.startTolerance, cells;
     do {
@@ -572,7 +574,7 @@ export function spawnBand(world) {
       cells = [];
       while (queue.length) {
         const c = queue.pop(), cx = c % n, cy = (c - cx) / n;
-        if (Math.abs(h[c] - target) <= tol && t.filled[c] - h[c] < 0.5 && (round || (cx - tx) * ax + (cy - ty) * ay >= 0) && (!t.mask || t.mask[c])) cells.push(c); // never on the scenery
+        if (Math.abs(h[c] - target) <= tol && t.filled[c] - h[c] < 0.5 && (round || (cx - tx) * ax + (cy - ty) * ay >= 0) && (!t.mask || t.mask[c]) && ownSummit(c)) cells.push(c); // never on the scenery; only this summit's own side (2026-11-30: the shallower funnel let a ring run onto a neighbour's slopes)
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           const x = cx + dx, y = cy + dy;
           if (x < 8 || y < 8 || x >= n - 8 || y >= n - 8) continue;
@@ -2291,7 +2293,7 @@ function pulses(world) {
           if (!rd.ch?.ride || rd.ch.o !== r.idx || rd.ch.at !== p.i - 1 || !isRacing(rd)) continue;
           // The wave splashes off the rider: it shoves the rider on, its water goes to the sky, the owner never gets it.
           const shove = TUNE.ridePush * TUNE.baseSpeed * Math.min(1, p.amount / (rd.volume * TUNE.pulseSurgeShare));
-          rd.speed = Math.min(rd.speed + shove, TUNE.maxSpeed * (rd.mass ?? 1) * TUNE.surgeCap);
+          rd.speed = Math.max(rd.speed, Math.min(rd.speed + shove, TUNE.maxSpeed * (rd.mass ?? 1) * TUNE.surgeCap));
           world.sky = (world.sky ?? 0) + p.amount; p.amount = 0;
           world.events.push({ type: 'splash', river: rd.idx, owner: r.idx, tick: world.tick });
           break;
@@ -2362,7 +2364,7 @@ function pulses(world) {
         // carries, past its usual top speed for a moment; its momentum then
         // carries it (heavy water slows only slowly).
         const shove = TUNE.surge * TUNE.baseSpeed * Math.min(1, p.amount / (r.volume * TUNE.pulseSurgeShare));
-        r.speed = Math.min(r.speed + shove, TUNE.maxSpeed * (r.mass ?? 1) * TUNE.surgeCap);
+        r.speed = Math.max(r.speed, Math.min(r.speed + shove, TUNE.maxSpeed * (r.mass ?? 1) * TUNE.surgeCap)); // a pulse never slows a head already over the cap (a Gouge)
       }
       world.events.push({ type: 'swell', river: r.idx, amount: p.amount, lake: p.lake ?? -1, tick: world.tick });
     }
@@ -2911,7 +2913,7 @@ function dig(world, { r, x: px, z: pz, width, depth, bed }) {
   }
   if (dug > 0 && !predicting) r.load = (r.load ?? 0) + dug * TUNE.siltKeep;
   // Ploughing through forest costs speed by the share of the head's footprint that was trees, less for more water.
-  if (felled && !predicting) r.speed *= 1 - (TUNE.treeCost * (r.speed * DT / 100) * Math.min(1, felled / Math.max(1, cells))) / weightOf(r); // by weight (owner, 2026-11-30)
+  if (felled && !predicting) r.speed *= 1 - (TUNE.treeCost * (r.speed * DT / 100) * Math.min(1, felled / Math.max(1, cells))) / Math.max(weightOf(r), r.size); // by weight (owner, 2026-11-30); a Gouge's added size still counts
 }
 
 // A stuck river wears away the ground the way it's pushing: a strip as wide
